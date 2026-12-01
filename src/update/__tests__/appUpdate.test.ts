@@ -33,6 +33,8 @@ import { getWatchdogSuspension } from '../../device/watchdogSuspension';
 import { sendRemoteAlert } from '../../utils/remoteLog';
 import {
     checkForUpdate,
+    describeSilentUpdate,
+    minTargetSdkForSilentUpdate,
     downloadAndInstall,
     getUpdateBlockReason,
     PENDING_UPDATE_KEY,
@@ -380,5 +382,71 @@ describe('reportPendingUpdateOutcome', () => {
         await AsyncStorage.setItem(PENDING_UPDATE_KEY, '{oops');
         native.cleanupDownloads.mockRejectedValue(new Error('x'));
         await expect(reportPendingUpdateOutcome()).resolves.toBeUndefined();
+    });
+});
+
+describe('atualização sem confirmação', () => {
+    it.each([
+        [30, null],
+        [31, 29],
+        [33, 30],
+        [34, 31],
+        [35, 33],
+        [36, 34],
+        [37, 35],
+    ])('Android API %i exige targetSdk %p', (sdkInt, expected) => {
+        expect(minTargetSdkForSilentUpdate(sdkInt)).toBe(expected);
+    });
+
+    const base = {
+        isDeviceOwner: false,
+        canRequestPackageInstalls: true,
+        versionCode: 2000999,
+        sdkInt: 36,
+        targetSdk: 34,
+    };
+
+    it('Device Owner → sempre silencioso', () => {
+        expect(
+            describeSilentUpdate({ ...base, isDeviceOwner: true, sdkInt: 30 })
+        ).toMatchObject({ silent: true });
+    });
+
+    it('Android 16 + permissão + targetSdk 34 → silencioso', () => {
+        expect(describeSilentUpdate(base)).toMatchObject({
+            silent: true,
+            needsInstallPermission: false,
+        });
+    });
+
+    it('Android 16 com targetSdk 33 → pede confirmação', () => {
+        expect(describeSilentUpdate({ ...base, targetSdk: 33 })).toMatchObject({
+            silent: false,
+        });
+    });
+
+    it('sem "instalar desta fonte" → pede a permissão', () => {
+        expect(
+            describeSilentUpdate({ ...base, canRequestPackageInstalls: false })
+        ).toMatchObject({ silent: false, needsInstallPermission: true });
+    });
+
+    it('Android 11 sem DO → nunca silencioso', () => {
+        expect(describeSilentUpdate({ ...base, sdkInt: 30 })).toMatchObject({
+            silent: false,
+        });
+    });
+
+    it('com o update silencioso, o watchdog ligado não bloqueia o botão', async () => {
+        (getKioskState as jest.Mock).mockResolvedValueOnce({
+            isDeviceOwner: false,
+            inLockTask: false,
+            suspended: false,
+        });
+        (getWatchdogSuspension as jest.Mock).mockResolvedValueOnce({
+            suspended: false,
+        });
+        native.getInstallState.mockResolvedValueOnce(base);
+        await expect(getUpdateBlockReason()).resolves.toBeNull();
     });
 });

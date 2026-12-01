@@ -43,7 +43,7 @@ export type UpdateStage = 'check' | 'download' | 'verify' | 'install';
 
 export type InstallOutcome = 'pending_user_action' | 'success';
 
-interface InstallState {
+export interface InstallState {
     isDeviceOwner: boolean;
     canRequestPackageInstalls: boolean;
     versionCode: number;
@@ -63,6 +63,7 @@ interface AppUpdateNative {
     ) => Promise<{ path: string; size: number }>;
     install?: (path: string) => Promise<{ status: InstallOutcome }>;
     installAuto?: (path: string) => Promise<{ status: InstallOutcome }>;
+    openInstallSourceSettings?: () => Promise<boolean>;
 }
 
 interface StatusEvent {
@@ -256,13 +257,96 @@ export const checkForUpdate = async (): Promise<UpdateCheck> => {
     return check;
 };
 
+/**
+ * targetSdk mínimo do APK para o Android instalar sem confirmação num
+ * self-update (PackageInstallerSession.computeUserActionRequirement). null =
+ * o Android deste aparelho não tem o recurso (anterior ao 12).
+ */
+export const minTargetSdkForSilentUpdate = (sdkInt: number): number | null => {
+    if (sdkInt < 31) {
+        return null;
+    }
+    if (sdkInt <= 32) {
+        return 29;
+    }
+    if (sdkInt === 33) {
+        return 30;
+    }
+    if (sdkInt === 34) {
+        return 31;
+    }
+    if (sdkInt === 35) {
+        return 33;
+    }
+    if (sdkInt === 36) {
+        return 34;
+    }
+    return 35;
+};
+
+export interface SilentUpdateStatus {
+    silent: boolean;
+    reason: string;
+    /** Falta "instalar apps desta fonte" para o app. */
+    needsInstallPermission: boolean;
+}
+
+/** O aparelho atualiza o app sozinho, sem ninguém confirmar? */
+export const describeSilentUpdate = (
+    state: InstallState
+): SilentUpdateStatus => {
+    if (state.isDeviceOwner) {
+        return {
+            silent: true,
+            reason: 'sim (Device Owner)',
+            needsInstallPermission: false,
+        };
+    }
+    const minTarget = minTargetSdkForSilentUpdate(state.sdkInt);
+    if (minTarget === null) {
+        return {
+            silent: false,
+            reason: 'não: Android 11 ou anterior sem Device Owner pede confirmação',
+            needsInstallPermission: !state.canRequestPackageInstalls,
+        };
+    }
+    if (!state.canRequestPackageInstalls) {
+        return {
+            silent: false,
+            reason: 'não: falta "instalar apps desta fonte" (ou Auto Blocker ligado)',
+            needsInstallPermission: true,
+        };
+    }
+    if (typeof state.targetSdk === 'number' && state.targetSdk < minTarget) {
+        return {
+            silent: false,
+            reason:
+                `não: app em targetSdk ${state.targetSdk}, este Android ` +
+                `exige ${minTarget}`,
+            needsInstallPermission: false,
+        };
+    }
+    return {
+        silent: true,
+        reason: 'sim (sem confirmação)',
+        needsInstallPermission: false,
+    };
+};
+
+/** Abre a tela do Android de "instalar apps desta fonte" para o app. */
+export const openInstallSourceSettings = async (): Promise<void> => {
+    await native().openInstallSourceSettings?.();
+};
+
 /** Motivo para NÃO instalar agora pelo botão — null = liberado. */
 export const getUpdateBlockReason = async (): Promise<string | null> => {
     const [kiosk, watchdog] = await Promise.all([
         getKioskState(),
         getWatchdogSuspension(),
     ]);
-    if (!kiosk.isDeviceOwner && !watchdog.suspended) {
+    const state = await getInstallState();
+    const silent = state !== null && describeSilentUpdate(state).silent;
+    if (!kiosk.isDeviceOwner && !silent && !watchdog.suspended) {
         return (
             'Watchdog ativo: sem Device Owner a confirmação do Android ' +
             'ficaria atrás do app. Desligue o watchdog (seção Kiosk) e ' +

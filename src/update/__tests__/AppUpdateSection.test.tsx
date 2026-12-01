@@ -2,11 +2,17 @@
 // verificar (disponível × atualizado × erro), bloqueio com o motivo e o
 // fluxo de "Baixar e instalar" com confirmação e progresso. O serviço é
 // mockado; o que se testa é o estado de tela.
+jest.mock('../../utils/fileLogger');
+jest.mock('react-native-fs', () => ({ DocumentDirectoryPath: '/docs' }));
 jest.mock('../appUpdate', () => ({
     checkForUpdate: jest.fn(),
     downloadAndInstall: jest.fn(),
     getInstalledVersionCode: jest.fn(() => 15999),
     getUpdateBlockReason: jest.fn(() => Promise.resolve(null)),
+    getInstallState: jest.fn(() => Promise.resolve(null)),
+    openInstallSourceSettings: jest.fn(() => Promise.resolve()),
+    describeSilentUpdate:
+        jest.requireActual('../appUpdate').describeSilentUpdate,
 }));
 
 import '@testing-library/react-native/extend-expect';
@@ -17,8 +23,10 @@ import { act, fireEvent, render, screen } from '../../test-utils/renderHarness';
 import {
     checkForUpdate,
     downloadAndInstall,
+    getInstallState,
     getUpdateBlockReason,
     InstallCallbacks,
+    openInstallSourceSettings,
 } from '../appUpdate';
 import { AppUpdateSection, formatBytes } from '../AppUpdateSection';
 
@@ -102,17 +110,17 @@ describe('AppUpdateSection', () => {
         );
     });
 
-    it('bloqueado (TEF/fila) mostra o motivo e não abre a confirmação', async () => {
+    it('bloqueado (watchdog sem DO) mostra o motivo e não abre a confirmação', async () => {
         checkMock.mockResolvedValue(AVAILABLE);
         render(<AppUpdateSection />);
         await pressCheck();
         blockMock.mockResolvedValue(
-            'Transação TEF em andamento — aguarde terminar.'
+            'Watchdog ativo: sem Device Owner a confirmação do Android ficaria atrás do app.'
         );
         fireEvent.press(screen.getByTestId('update-install'));
         await flush();
         expect(screen.getByTestId('update-message')).toHaveTextContent(
-            /Transação TEF em andamento/
+            /Watchdog ativo/
         );
         expect(Alert.alert).not.toHaveBeenCalled();
         expect(installMock).not.toHaveBeenCalled();
@@ -186,5 +194,42 @@ describe('formatBytes', () => {
         expect(formatBytes(300 * 1024)).toBe('300 KB');
         expect(formatBytes(27.14 * 1024 * 1024)).toBe('27,1 MB');
         expect(formatBytes(-1)).toBe('?');
+    });
+
+    describe('atualiza sozinho', () => {
+        const state = (over: Record<string, unknown>) => ({
+            isDeviceOwner: false,
+            canRequestPackageInstalls: true,
+            versionCode: 15999,
+            sdkInt: 36,
+            targetSdk: 34,
+            ...over,
+        });
+
+        it('Android 16 com permissão e targetSdk 34 → sim, sem botão', async () => {
+            (getInstallState as jest.Mock).mockResolvedValue(state({}));
+            render(<AppUpdateSection />);
+            await flush();
+            expect(screen.getByTestId('update-silent')).toHaveTextContent(
+                /sim \(sem confirmação\)/
+            );
+            expect(
+                screen.queryByTestId('update-install-permission')
+            ).toBeNull();
+        });
+
+        it('sem "instalar desta fonte" → não, e o botão abre o ajuste', async () => {
+            (getInstallState as jest.Mock).mockResolvedValue(
+                state({ canRequestPackageInstalls: false })
+            );
+            render(<AppUpdateSection />);
+            await flush();
+            expect(screen.getByTestId('update-silent')).toHaveTextContent(
+                /instalar apps desta fonte/
+            );
+            fireEvent.press(screen.getByTestId('update-install-permission'));
+            await flush();
+            expect(openInstallSourceSettings).toHaveBeenCalledTimes(1);
+        });
     });
 });

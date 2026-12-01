@@ -399,6 +399,15 @@ public class AppUpdateModule extends ReactContextBaseJavaModule {
         });
   }
 
+  /** "Instalar apps desta fonte" para o próprio app, pela tela oculta.
+   *  Libera o watchdog por um tempo para ele não cobrir a tela do Android. */
+  @ReactMethod
+  public void openInstallSourceSettings(Promise promise) {
+    KeepAliveService.allowExternalScreen();
+    openUnknownSourcesSettings(getReactApplicationContext());
+    promise.resolve(true);
+  }
+
   private static void openUnknownSourcesSettings(Context context) {
     if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
       return;

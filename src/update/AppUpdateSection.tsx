@@ -1,6 +1,6 @@
 // ABOUTME: Seção "Atualização do app" da aba Ações da tela oculta —
-// instalada × disponível, "Verificar atualizações" e "Baixar e instalar"
-// com progresso. A orquestração (gates, conferência, log remoto) é do
+// instalada × disponível, se o aparelho atualiza sozinho, "Verificar
+// atualizações" e "Baixar e instalar" com progresso. A orquestração (gates, conferência, log remoto) é do
 // serviço appUpdate; aqui só estado de tela.
 import React, { useEffect, useRef, useState } from 'react';
 import { Alert, StyleSheet, Text, View } from 'react-native';
@@ -9,10 +9,14 @@ import { APP_VERSION } from '../config';
 import { errMessage } from '../utils/errors';
 import {
     checkForUpdate,
+    describeSilentUpdate,
     downloadAndInstall,
     DownloadProgress,
+    getInstallState,
     getInstalledVersionCode,
     getUpdateBlockReason,
+    openInstallSourceSettings,
+    SilentUpdateStatus,
     UpdateCheck,
 } from './appUpdate';
 
@@ -53,6 +57,20 @@ export const AppUpdateSection = () => {
                 setter(v);
             }
         };
+
+    const [silent, setSilent] = useState<SilentUpdateStatus | null>(null);
+    const readSilent = React.useCallback(async () => {
+        const state = await getInstallState();
+        if (mounted.current) {
+            setSilent(state ? describeSilentUpdate(state) : null);
+        }
+    }, []);
+    // Relê a cada 10 s: a permissão muda por fora, na tela do Android.
+    useEffect(() => {
+        void readSilent();
+        const timer = setInterval(() => void readSilent(), 10000);
+        return () => clearInterval(timer);
+    }, [readSilent]);
 
     const versionCode = getInstalledVersionCode();
     const busy = phase !== 'idle';
@@ -137,6 +155,25 @@ export const AppUpdateSection = () => {
             <Text style={styles.info} testID="update-installed">
                 Instalada: {APP_VERSION} (versionCode {versionCode ?? '?'})
             </Text>
+            {silent && (
+                <Text
+                    style={silent.silent ? styles.info : styles.warn}
+                    testID="update-silent"
+                >
+                    Atualiza sozinho: {silent.reason}
+                </Text>
+            )}
+            {silent?.needsInstallPermission && (
+                <View style={styles.buttonGrid}>
+                    <ActionButton
+                        testID="update-install-permission"
+                        label="Permitir instalar desta fonte"
+                        onPress={() =>
+                            void openInstallSourceSettings().then(readSilent)
+                        }
+                    />
+                </View>
+            )}
             <View style={styles.buttonGrid}>
                 <ActionButton
                     testID="update-check"
