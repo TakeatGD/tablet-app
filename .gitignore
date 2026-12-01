@@ -9,3 +9,101 @@ staging/android/local.properties
 staging/android/.idea/
 staging/android/app/src/main/assets/www/
 *.iml
+
+# --- do totem-android (2cb8d8f) ---
+# OSX
+#
+.DS_Store
+
+# Xcode
+#
+build/
+*.pbxuser
+!default.pbxuser
+*.mode1v3
+!default.mode1v3
+*.mode2v3
+!default.mode2v3
+*.perspectivev3
+!default.perspectivev3
+xcuserdata
+*.xccheckout
+*.moved-aside
+DerivedData
+*.hmap
+*.ipa
+*.xcuserstate
+ios/.xcode.env.local
+
+# Android/IntelliJ
+#
+build/
+.idea
+.vscode
+.gradle
+local.properties
+*.iml
+*.hprof
+.cxx/
+
+# Keystore de release e credenciais (T1.5) — nunca commitar. debug.keystore
+# (público, do RN) é a única exceção. Ver docs/release.md.
+*.keystore
+!debug.keystore
+keystore.properties
+android/app/totem.keystore
+
+# node.js
+#
+node_modules/
+npm-debug.log
+yarn-error.log
+
+# Cobertura de teste (saída do jest --coverage)
+coverage/
+
+# fastlane
+#
+# It is recommended to not store the screenshots in the git repo. Instead, use fastlane to re-generate the
+# screenshots whenever they are needed.
+# For more information about the recommended setup visit:
+# https://docs.fastlane.tools/best-practices/source-control/
+
+**/fastlane/report.xml
+**/fastlane/Preview.html
+**/fastlane/screenshots
+**/fastlane/test_output
+
+# Bundle artifact
+*.jsbundle
+
+# Ruby / CocoaPods
+/ios/Pods/
+/vendor/bundle/
+
+# Temporary files created by Metro to check the health of the file watcher
+.metro-health-check*
+
+/claude
+.claude
+
+/kiro
+.kiro
+
+.agents/
+skills-lock.json
+takeat_leon.keystore
+
+# Docs internos de desenvolvimento — fora do git (planejamento, tasks,
+# roadmap/tracker, análises, checklists de execução e SDKs recebidos em
+# docs/dev/enviados-jonas/). A documentação pública para outros devs fica
+# em docs/ (ver docs/README.md).
+docs/dev/
+
+# Instaladores do SiTef_S (zips de ~50MB) — o README de tools/sitef-s
+# documenta onde obter; não pertencem ao histórico.
+tools/sitef-s/sdk/*.zip
+
+# Saida do smoke de impressao (logcat, capturas de tela) — evidencia de
+# sessao, nao pertence ao historico. Ver docs/smoke-impressao-mk15.md
+tools/smoke-out/

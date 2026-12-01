@@ -1,0 +1,3 @@
+﻿<resources>
+    <!-- app_name é definido por flavor via resValue em app/build.gradle (T1.5). -->
+</resources>

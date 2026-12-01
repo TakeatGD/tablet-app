@@ -1,0 +1,213 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+          xmlns:tools="http://schemas.android.com/tools">
+
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <!-- policy_control (esconder nav bar sob diálogo de sistema — 0806-02/B8):
+         protectionLevel development → NÃO é concedida em runtime; só via
+         `adb shell pm grant <pkg> android.permission.WRITE_SECURE_SETTINGS` no
+         provisionamento. Declarar é pré-requisito do grant. tools:ignore cala
+         o lint ProtectedPermissions (esperado). ImmersivePolicy.enforce cai no
+         catch se o grant não existir — não quebra nada. -->
+    <uses-permission android:name="android.permission.WRITE_SECURE_SETTINGS"
+        tools:ignore="ProtectedPermissions" />
+    <!-- POST_NOTIFICATIONS nunca é pedida em runtime: em Android 13+
+         (AVD-36) a notificação do KeepAliveService fica oculta, mas o
+         serviço roda. K2/K2 Mini (ambos API 25) não são afetados. -->
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <!-- Atualização do APK pela tela oculta (AppUpdateModule). Com Device
+         Owner a sessão do PackageInstaller instala sem perguntar; sem DO o
+         Android pede confirmação e, da API 26 em diante, o "instalar apps
+         desta fonte" para o totem. -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+    <!-- "Desinstalar App" da tela oculta (KioskModule.uninstallApp): do
+         Android 9 em diante, sem ela o desinstalador do sistema fecha na
+         hora ao receber o ACTION_DELETE. Normal, concedida na instalação. -->
+    <uses-permission android:name="android.permission.REQUEST_DELETE_PACKAGES" />
+    <!-- "Sobrepor a outros apps": do Android 10 em diante é a isenção que
+         deixa o watchdog, o auto-restart do TEF e o boot trazerem a tela de
+         volta num aparelho SEM Device Owner (RelaunchPermission). Não é
+         concedida em runtime: o operador liga pela tela oculta → Kiosk. -->
+    <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
+
+    <!-- Visibilidade do serviço de impressão da série K (Android 11+; o K2
+         real é API 25, mas o fake roda também no AVD-36). T2.5 -->
+    <queries>
+        <package android:name="com.sunmi.extprinterservice" />
+        <!-- InnerPrinter clássico — no K2 real é quem imprime o conteúdo
+             (o facade ext do woyou é stub p/ raw/bitmap). 16/07 -->
+        <package android:name="woyou.aidlservice.jiuiv5" />
+        <!-- Serviço de impressão dos terminais RK3568 (Elgin MK15). A E1
+             fala com ele por baixo; declarar mantém a visibilidade
+             explícita, como no lado Sunmi. TP.3 -->
+        <package android:name="net.nyx.printerservice" />
+        <!-- Serviço de periféricos da Topwise (impressora dos quiosques
+             Gertec). Só o bindService de reserva do GertecPrinterModule
+             precisa disto; o caminho principal é o ServiceManager. -->
+        <package android:name="com.android.topwise.topusdkservice" />
+    </queries>
+
+    <!-- ══════════════════════════════════════════════════════════════════
+         PODA DO MANIFEST DO SDK E1 (TP.3) — é isto que faz o AAR da Elgin
+         ser inerte no K2. O manifest merger junta as contribuições de TODA
+         dependência no APK ÚNICO da frota; sem estes `remove`, um K2 em
+         produção passaria a declarar 8 permissões da Elgin (entre elas
+         QUERY_ALL_PACKAGES e a protegida MANAGE_ACTIVITY_STACKS).
+         Removemos porque o totem NÃO usa nenhuma delas: não busca device
+         por BT, não varre pacotes, não escreve em storage externo, não
+         mexe em pilha de activity nem em keyguard. O que a E1 precisa de
+         fato (impressora interna via USB nativo) não depende de nenhuma.
+         ⚠️ Se um dia algo da E1 falhar por permissão no MK15, a correção é
+         devolver A LINHA ESPECÍFICA aqui — nunca apagar o bloco inteiro.
+         ══════════════════════════════════════════════════════════════ -->
+    <uses-permission android:name="android.permission.QUERY_ALL_PACKAGES"
+        tools:node="remove" />
+    <uses-permission android:name="android.permission.MANAGE_ACTIVITY_STACKS"
+        tools:node="remove" />
+    <!-- ⚠️ WRITE_EXTERNAL_STORAGE NÃO entra nesta lista, ainda que a E1
+         também a declare: ela JÁ vinha no manifest mergeado antes da
+         Elgin (outra dependência do app a contribui) e o K2 é API 25, onde
+         escrever fora do sandbox exige a permissão. Removê-la aqui tirava
+         uma permissão VIVA do K2 — pego no diff do manifest contra a
+         baseline, que é justamente para isso. READ_EXTERNAL_STORAGE não
+         existia na baseline, mas fica de fora pelo mesmo motivo de
+         prudência: não é permissão que a E1 adicione sozinha. -->
+    <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE"
+        tools:node="remove" />
+    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION"
+        tools:node="remove" />
+    <uses-permission android:name="android.permission.BLUETOOTH"
+        tools:node="remove" />
+    <uses-permission android:name="android.permission.BLUETOOTH_ADMIN"
+        tools:node="remove" />
+    <uses-permission android:name="android.permission.BLUETOOTH_SCAN"
+        tools:node="remove" />
+    <uses-permission android:name="android.permission.BLUETOOTH_CONNECT"
+        tools:node="remove" />
+    <uses-permission android:name="android.permission.DISABLE_KEYGUARD"
+        tools:node="remove" />
+    <!-- A E1 declara `uses-feature usb.host` (não-required por default, mas
+         vira filtro de instalação em loja). O totem não é distribuído por
+         loja e o K2 não precisa disso declarado. -->
+    <uses-feature android:name="android.hardware.usb.host"
+        tools:node="remove" />
+    <!-- CLOUDPOS_PRINTER fica: é permissão custom da linha cloudpos e pode
+         ser o que a E1 usa pra falar com a impressora. Num K2 é inerte
+         (ninguém a define). A de esconder status bar não tem uso nosso — o
+         immersive é do ImmersivePolicy. -->
+    <uses-permission android:name="android.permission.CLOUDPOS_HIDE_STATUS_BAR"
+        tools:node="remove" />
+
+    <!-- tools:replace="android:allowBackup": o cloudpossdk (dependência do
+         SDK E1 da Elgin) declara allowBackup=true. Num totem, backup do app
+         é vazamento de dados de venda e de config do TEF — o nosso false
+         VENCE, em todo device da frota. Sem o replace o merger FALHA o
+         build em vez de escolher sozinho (foi o que aconteceu ao integrar
+         a E1 — TP.3). -->
+    <application
+      android:name=".MainApplication"
+      android:label="@string/app_name"
+      android:icon="@mipmap/ic_launcher"
+      android:roundIcon="@mipmap/ic_launcher_round"
+      android:allowBackup="false"
+      tools:replace="android:allowBackup"
+      android:theme="@style/AppTheme">
+      <activity
+        android:name=".MainActivity"
+        android:label="@string/app_name"
+        android:configChanges="keyboard|keyboardHidden|orientation|screenLayout|screenSize|smallestScreenSize|uiMode"
+        android:screenOrientation="portrait"
+        android:launchMode="singleTask"
+        android:windowSoftInputMode="adjustResize"
+        android:exported="true">
+        <intent-filter>
+            <action android:name="android.intent.action.MAIN" />
+            <category android:name="android.intent.category.LAUNCHER" />
+        </intent-filter>
+      </activity>
+
+      <!-- TODO(targetSdk 34): startForeground sem foregroundServiceType
+           vira MissingForegroundServiceTypeException no Android 14 —
+           adicionar android:foregroundServiceType="specialUse" (+ a
+           permissão FOREGROUND_SERVICE_SPECIAL_USE) quando o compileSdk
+           subir pra 34 (o valor "specialUse" não valida no 33). -->
+      <service
+        android:name=".KeepAliveService"
+        android:exported="false" />
+
+      <receiver
+        android:name=".BootReceiver"
+        android:enabled="true"
+        android:exported="true">
+        <intent-filter>
+            <action android:name="android.intent.action.BOOT_COMPLETED" />
+            <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+        </intent-filter>
+      </receiver>
+
+      <receiver
+        android:name=".AppUpdateStatusReceiver"
+        android:exported="false" />
+
+      <receiver
+        android:name=".TotemAdminReceiver"
+        android:permission="android.permission.BIND_DEVICE_ADMIN"
+        android:exported="true">
+        <meta-data
+          android:name="android.app.device_admin"
+          android:resource="@xml/device_admin" />
+        <intent-filter>
+            <action android:name="android.app.action.DEVICE_ADMIN_ENABLED" />
+        </intent-filter>
+      </receiver>
+
+      <!-- ════════════════════════════════════════════════════════════════
+           PODA DOS INITIALIZERS DA E1 (TP.3) — o item mais importante da
+           convivência com o K2.
+
+           O AAR da Elgin registra DOIS androidx.startup initializers, e
+           androidx.startup roda no ContentProvider, ou seja, ANTES do
+           Application.onCreate, em TODO device que instalar o APK:
+
+             · ConfigFileInitializer — inicialização do bridge de PAGAMENTO
+               da Elgin. Não temos nada a ver com ele (nosso TEF é a
+               CliSiTef); código de pagamento de terceiro no boot de um
+               totem que cobra é risco sem contrapartida. REMOVIDO.
+
+           🔴 O ConUSB NÃO é removido, e isso não é descuido — é o oposto.
+           Uma versão anterior desta poda tirava os dois, na suposição de
+           que o ConUSB fosse uma varredura USB automática disputando a
+           porta da PPC930 no K2. A análise do bytecode (05/09) mostrou que
+           ele é o `androidx.startup.Initializer` que ENTREGA O CONTEXT ao
+           `ConUSB.usbManager` — quem varre a porta é o `ConUSB.abrir()`,
+           chamado só pelo AbreConexaoImpressora, ou seja, só quando o
+           driver elgin-e1 age. Sem este initializer, `usbManager` fica
+           null e a impressora do MK15 NUNCA conecta.
+           No K2 ele custa capturar um Context no boot. Aceito.
+           ════════════════════════════════════════════════════════════ -->
+      <!-- Componentes que os AARs auxiliares da E1 injetam e que o totem
+           NÃO usa. O `ComunicacaoServico` é o mais importante: vem
+           android:exported="true" COM intent-filter, ou seja, qualquer app
+           instalado no device poderia chamá-lo. É o canal de automação de
+           pagamento da Setis (Elgin Pay) — nosso TEF é a CliSiTef, então
+           isso seria superfície de ataque pura, num aparelho que cobra.
+           Removido da frota inteira, K2 incluso. -->
+      <service android:name="br.com.setis.interfaceautomacao.ComunicacaoServico"
+          tools:node="remove" />
+      <activity android:name="br.com.setis.interfaceautomacao.SenderActivity"
+          tools:node="remove" />
+      <activity android:name="com.example.cloudpossdk_aar_slim.MainActivity"
+          tools:node="remove" />
+
+      <provider
+          android:name="androidx.startup.InitializationProvider"
+          android:authorities="${applicationId}.androidx-startup"
+          android:exported="false"
+          tools:node="merge">
+          <meta-data
+              android:name="com.elgin.e1.Pagamento.Brigde.ConfigFileInitializer"
+              tools:node="remove" />
+      </provider>
+    </application>
+</manifest>

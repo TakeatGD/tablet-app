@@ -1,0 +1,22 @@
+# Fim de linha LF em texto (prettier exige LF; o autocrlf do Windows
+# convertia a working tree pra CRLF a cada checkout/stash e afogava o
+# lint em milhares de "Delete ␍" — pegadinha recorrente do repo).
+* text=auto eol=lf
+
+# Binários: nunca converter.
+*.png binary
+*.jpg binary
+*.gif binary
+*.jar binary
+*.so binary
+*.ttf binary
+*.zip binary
+*.apk binary
+*.aar binary
+*.keystore binary
+*.bin binary
+*.escpos.bin binary
+
+# Scripts Windows rodam com CRLF.
+*.bat text eol=crlf
+gradlew text eol=lf
