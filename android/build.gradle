@@ -2,7 +2,7 @@
 
 buildscript {
     ext {
-        minSdkVersion = 22
+        minSdkVersion = 26
         // 34: a autoatualização sem confirmação (USER_ACTION_NOT_REQUIRED) só
         // vale no Android 16 com o APK novo em targetSdk ≥ 34 — metade da
         // frota de tablets está no 16. O Android 17 vai exigir 35.
