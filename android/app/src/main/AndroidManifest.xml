@@ -4,6 +4,7 @@
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
     <!-- policy_control (esconder nav bar sob diálogo de sistema — 0806-02/B8):
          protectionLevel development → NÃO é concedida em runtime; só via
          `adb shell pm grant <pkg> android.permission.WRITE_SECURE_SETTINGS` no
@@ -65,14 +66,18 @@
         </intent-filter>
       </activity>
 
-      <!-- TODO(targetSdk 34): startForeground sem foregroundServiceType
-           vira MissingForegroundServiceTypeException no Android 14 —
-           adicionar android:foregroundServiceType="specialUse" (+ a
-           permissão FOREGROUND_SERVICE_SPECIAL_USE) quando o compileSdk
-           subir pra 34 (o valor "specialUse" não valida no 33). -->
+      <!-- targetSdk 34: serviço em primeiro plano sem tipo vira
+           MissingForegroundServiceTypeException no Android 14+. O watchdog
+           não cabe em nenhum tipo do sistema; specialUse com o subtipo
+           declarado é o caminho para app fora da loja. -->
       <service
         android:name=".KeepAliveService"
-        android:exported="false" />
+        android:foregroundServiceType="specialUse"
+        android:exported="false">
+        <property
+          android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+          android:value="kiosk_watchdog" />
+      </service>
 
       <receiver
         android:name=".BootReceiver"

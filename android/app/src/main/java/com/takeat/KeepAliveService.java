@@ -7,6 +7,7 @@ import android.app.PendingIntent;
 import android.app.Service;
 import android.content.Context;
 import android.content.Intent;
+import android.content.pm.ServiceInfo;
 import android.os.Build;
 import android.os.Handler;
 import android.os.HandlerThread;
@@ -163,7 +164,14 @@ public class KeepAliveService extends Service {
   @Override
   public void onCreate() {
     super.onCreate();
-    startForeground(NOTIFICATION_ID, buildNotification());
+    if (Build.VERSION.SDK_INT >= 34) {
+      startForeground(
+          NOTIFICATION_ID,
+          buildNotification(),
+          ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE);
+    } else {
+      startForeground(NOTIFICATION_ID, buildNotification());
+    }
     watchdogThread = new HandlerThread("TotemWatchdog");
     watchdogThread.start();
     watchdogHandler = new Handler(watchdogThread.getLooper());
