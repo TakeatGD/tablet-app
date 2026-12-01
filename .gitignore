@@ -1,0 +1,11 @@
+# wrapper de staging (staging/build-staging.sh)
+staging/.web-build/
+staging/yarn-install.log
+staging/dist/
+staging/android/.gradle/
+staging/android/build/
+staging/android/app/build/
+staging/android/local.properties
+staging/android/.idea/
+staging/android/app/src/main/assets/www/
+*.iml

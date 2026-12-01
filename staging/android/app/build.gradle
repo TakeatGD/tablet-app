@@ -1,0 +1,36 @@
+plugins {
+    id 'com.android.application'
+}
+
+def startUrl = project.findProperty('startUrl') ?: ''
+def appVersionName = project.findProperty('versionName') ?: 'staging-local'
+
+android {
+    namespace 'com.tablettakeat.staging'
+    compileSdk 33
+
+    defaultConfig {
+        applicationId 'com.tablettakeat.staging'
+        minSdk 23
+        targetSdk 33
+        versionCode 1
+        versionName appVersionName
+        buildConfigField 'String', 'START_URL', "\"${startUrl}\""
+    }
+
+    buildTypes {
+        release {
+            minifyEnabled false
+            signingConfig signingConfigs.debug
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_11
+        targetCompatibility JavaVersion.VERSION_11
+    }
+}
+
+dependencies {
+    implementation 'androidx.webkit:webkit:1.4.0'
+}
