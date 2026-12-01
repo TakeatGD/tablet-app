@@ -8,7 +8,7 @@ import { Splash } from '../Splash';
 describe('Splash', () => {
     it('uso mínimo (config carregando): título + spinner, SEM erro e SEM versão', () => {
         render(<Splash />);
-        expect(screen.getByText('Totem Takeat')).toBeTruthy();
+        expect(screen.getByText('Takeat')).toBeTruthy();
         expect(screen.queryByText(/Sem conexão/)).toBeNull();
         expect(screen.queryByText(/^v\./)).toBeNull();
     });
@@ -30,7 +30,7 @@ describe('Splash', () => {
 
     it('overlay completo: erro + versão juntos', () => {
         render(<Splash showError version="1.2.3" />);
-        expect(screen.getByText('Totem Takeat')).toBeTruthy();
+        expect(screen.getByText('Takeat')).toBeTruthy();
         expect(screen.getByText('Sem conexão. Reconectando...')).toBeTruthy();
         expect(screen.getByText('v.1.2.3')).toBeTruthy();
     });

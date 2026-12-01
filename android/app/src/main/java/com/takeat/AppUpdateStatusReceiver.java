@@ -18,7 +18,18 @@ public class AppUpdateStatusReceiver extends BroadcastReceiver {
     int status =
         intent.getIntExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE);
     String message = intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE);
-    if (status == PackageInstaller.STATUS_PENDING_USER_ACTION) {
+    if (status == PackageInstaller.STATUS_PENDING_USER_ACTION && AppUpdateModule.sAutoInstall) {
+      int sessionId = intent.getIntExtra(PackageInstaller.EXTRA_SESSION_ID, -1);
+      try {
+        if (sessionId >= 0) {
+          context.getPackageManager().getPackageInstaller().abandonSession(sessionId);
+        }
+      } catch (Exception e) {
+        Log.w(TAG, "não abandonou a sessão " + sessionId, e);
+      }
+      AppUpdateModule.onInstallStatus(
+          "failure", "USER_ACTION_REQUIRED", message);
+    } else if (status == PackageInstaller.STATUS_PENDING_USER_ACTION) {
       Intent confirm = intent.getParcelableExtra(Intent.EXTRA_INTENT);
       if (confirm != null) {
         confirm.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);

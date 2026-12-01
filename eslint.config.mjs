@@ -16,6 +16,7 @@ export default tseslint.config(
             'metro.config.js',
             'react-native.config.js',
             'tools/**',
+            'staging/**',
             // Artefatos de build do gradle (report.js dos testes Java).
             'android/app/build/**',
             // docs/dev é interno e git-ignored; os .cjs do rig são Node
@@ -82,19 +83,6 @@ export default tseslint.config(
             // ],
             // No trailing spaces (Prettier also handles this)
             'no-trailing-spaces': 'error',
-        },
-    },
-    // src/tef (código de dinheiro) — no-unsafe-* + unbound estritos.
-    {
-        files: ['src/tef/**/*.ts'],
-        ignores: ['src/tef/**/__tests__/**'],
-        rules: {
-            '@typescript-eslint/no-unsafe-argument': 'error',
-            '@typescript-eslint/no-unsafe-member-access': 'error',
-            '@typescript-eslint/no-unsafe-return': 'error',
-            '@typescript-eslint/no-unsafe-assignment': 'error',
-            '@typescript-eslint/no-unsafe-call': 'error',
-            '@typescript-eslint/unbound-method': 'error',
         },
     },
     // Testes: casts deliberados de mock/fixture + require() do jest — as

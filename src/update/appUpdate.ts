@@ -1,22 +1,20 @@
-// ABOUTME: Atualização do APK pela tela oculta — consulta a versão publicada
-// no backend (GET /waiter/totem/android/update), baixa/confere/instala pelo
-// AppUpdateModule nativo e relata desfecho no log remoto. Nada roda sozinho:
-// só o botão da aba Ações chama check/install; o boot só fecha a conta de
-// uma troca já pedida.
+// ABOUTME: Atualização do APK — consulta a versão publicada no backend
+// (GET /restaurants/tablet/android/update), baixa/confere/instala pelo
+// AppUpdateModule nativo e relata desfecho no log remoto. Quem dispara é o
+// autoUpdate (boot e 04:00, sem ninguém confirmar) ou o botão da tela oculta.
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import axios from 'axios';
 import { DeviceEventEmitter, NativeModules } from 'react-native';
 import { getKioskState } from '../device/kioskSuspension';
 import { getWatchdogSuspension } from '../device/watchdogSuspension';
-import { printQueue } from '../printing/printerService';
-import { getReportBaseUrl, isTefBusy } from '../tef/tefService';
+import { getBackendUrl } from '../utils/backend';
 import { errMessage, errProp } from '../utils/errors';
 import { logError, logInfo, logWarn } from '../utils/fileLogger';
 import { maskRemoteText, sendRemoteAlert } from '../utils/remoteLog';
 
 const TAG = 'update';
 const CHECK_TIMEOUT_MS = 15000;
-export const PENDING_UPDATE_KEY = 'totem.appUpdate.pending';
+export const PENDING_UPDATE_KEY = 'tablet.appUpdate.pending';
 export const PROGRESS_EVENT = 'AppUpdateProgress';
 export const STATUS_EVENT = 'AppUpdateStatus';
 
@@ -50,6 +48,7 @@ interface InstallState {
     canRequestPackageInstalls: boolean;
     versionCode: number;
     sdkInt: number;
+    targetSdk?: number;
 }
 
 interface AppUpdateNative {
@@ -63,6 +62,7 @@ interface AppUpdateNative {
         expectedVersionCode: number
     ) => Promise<{ path: string; size: number }>;
     install?: (path: string) => Promise<{ status: InstallOutcome }>;
+    installAuto?: (path: string) => Promise<{ status: InstallOutcome }>;
 }
 
 interface StatusEvent {
@@ -82,6 +82,13 @@ const VERIFY_CODES = new Set([
     'VERSION_MISMATCH',
     'NOT_NEWER',
     'SIGNATURE_MISMATCH',
+]);
+
+/** Recusas que não são defeito: o aparelho ainda não foi preparado para
+ *  atualizar sozinho (permissão, Android antigo sem Device Owner). */
+export const SETUP_CODES = new Set([
+    'USER_ACTION_REQUIRED',
+    'UNKNOWN_SOURCES_REQUIRED',
 ]);
 
 /** Erro com código estável — o `code` vai pro log remoto. */
@@ -195,7 +202,7 @@ const httpDetail = (e: unknown): { code: string; message: string } => {
     return { code: errProp(e, 'code') ?? 'NETWORK', message: errMessage(e) };
 };
 
-/** GET /waiter/totem/android/update na base URL e Bearer do report. */
+/** GET /restaurants/tablet/android/update com o Bearer do restaurante. */
 export const checkForUpdate = async (): Promise<UpdateCheck> => {
     const versionCode = getInstalledVersionCode();
     if (versionCode === null) {
@@ -216,13 +223,13 @@ export const checkForUpdate = async (): Promise<UpdateCheck> => {
         throw fail(
             'check',
             'NO_TOKEN',
-            'totem ainda sem credencial do backend: deixe o cardápio carregar ' +
-                'logado e tente de novo',
+            'tablet ainda sem credencial do backend: faça o login do tablet ' +
+                'e tente de novo',
             null
         );
     }
     const url =
-        `${getReportBaseUrl()}/waiter/totem/android/update` +
+        `${getBackendUrl()}/restaurants/tablet/android/update` +
         `?versionCode=${versionCode}`;
     let body: unknown;
     try {
@@ -249,17 +256,8 @@ export const checkForUpdate = async (): Promise<UpdateCheck> => {
     return check;
 };
 
-/** Motivo para NÃO instalar agora — null = liberado. */
+/** Motivo para NÃO instalar agora pelo botão — null = liberado. */
 export const getUpdateBlockReason = async (): Promise<string | null> => {
-    if (isTefBusy()) {
-        return 'Transação TEF em andamento — aguarde terminar.';
-    }
-    if (printQueue.size > 0) {
-        return (
-            `Fila de impressão com ${printQueue.size} trabalho(s) — ` +
-            'aguarde esvaziar.'
-        );
-    }
     const [kiosk, watchdog] = await Promise.all([
         getKioskState(),
         getWatchdogSuspension(),
@@ -267,7 +265,7 @@ export const getUpdateBlockReason = async (): Promise<string | null> => {
     if (!kiosk.isDeviceOwner && !watchdog.suspended) {
         return (
             'Watchdog ativo: sem Device Owner a confirmação do Android ' +
-            'ficaria atrás do totem. Desligue o watchdog (seção Kiosk) e ' +
+            'ficaria atrás do app. Desligue o watchdog (seção Kiosk) e ' +
             'tente de novo.'
         );
     }
@@ -309,6 +307,9 @@ export interface InstallCallbacks {
     /** Recusa que chega DEPOIS da confirmação do Android (operador cancelou,
      *  conflito…) — o install já tinha resolvido com pending_user_action. */
     onLateFailure?: (error: UpdateError) => void;
+    /** Boot/04:00: nunca abre tela do Android e não passa pelo bloqueio do
+     *  watchdog (sem confirmação não há nada para ele cobrir). */
+    auto?: boolean;
 }
 
 let lateStatusSub: { remove: () => void } | null = null;
@@ -353,12 +354,13 @@ export const downloadAndInstall = async (
         );
     }
     const target = latest.versionCode;
-    const blocked = await getUpdateBlockReason();
+    const blocked = callbacks.auto ? null : await getUpdateBlockReason();
     if (blocked) {
         throw new UpdateError('BLOCKED', blocked, 'download');
     }
     const api = native();
-    if (!api.download || !api.install) {
+    const installFn = callbacks.auto ? api.installAuto : api.install;
+    if (!api.download || !installFn) {
         throw fail(
             'download',
             'NO_NATIVE',
@@ -402,7 +404,7 @@ export const downloadAndInstall = async (
     });
     let outcome: InstallOutcome;
     try {
-        outcome = (await api.install(path)).status;
+        outcome = (await installFn(path)).status;
     } catch (e: unknown) {
         await clearPending();
         throw fail(

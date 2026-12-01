@@ -1,6 +1,6 @@
 #!/usr/bin/env node
-// Publica o app-universal-release.apk em Totem › Atualizações do app
-// (POST /admin/totem/releases do api-garcom-digital) depois de conferir, na
+// Publica o app-universal-release.apk em Devs › Atualizações do tablet
+// (POST /admin/tablet/releases do api-garcom-digital) depois de conferir, na
 // máquina de quem corta a release, o mesmo que o backend confere ao receber:
 // pacote, versionCode e versionName do `aapt2 dump badging` (nada é digitado)
 // e o certificado que assinou o APK — o backend recusa outro certificado, mas
@@ -9,17 +9,17 @@
 //   npm run release:publish -- --notes "o que muda"
 //   npm run release:publish -- --apk caminho/app.apk --dry-run
 //
-// A versão publicada vale para TODOS os restaurantes com Totem (não existe
+// A versão publicada vale para TODOS os restaurantes com Tablet (não existe
 // canário): valide o APK na bancada por adb antes de publicar.
 //
 // Opções: --apk <path> (default: saída do assembleProdRelease) · --notes <txt>
-// · --backend <url> (default: produção; TOTEM_BACKEND_URL) · --email <login do
-// painel> (TOTEM_RELEASE_EMAIL; senha pedida no terminal ou
-// TOTEM_RELEASE_PASSWORD) · --dry-run (confere tudo, não publica) · --yes
-// (não pede confirmação). Token pronto: TOTEM_RELEASE_TOKEN (JWT de
+// · --backend <url> (default: produção; TABLET_BACKEND_URL) · --email <login do
+// painel> (TABLET_RELEASE_EMAIL; senha pedida no terminal ou
+// TABLET_RELEASE_PASSWORD) · --dry-run (confere tudo, não publica) · --yes
+// (não pede confirmação). Token pronto: TABLET_RELEASE_TOKEN (JWT de
 // funcionário tech/devs, os mesmos setores da aba Devs do internal-dashboard).
 //
-// Certificado esperado: TOTEM_KEYSTORE_SHA256 (a fingerprint, como no secret
+// Certificado esperado: TABLET_KEYSTORE_SHA256 (a fingerprint, como no secret
 // do GitHub) ou, sem ela, lido do android/keystore.properties + keytool. Sem
 // nenhum dos dois o script RECUSA publicar: um APK do debug.keystore na frota
 // é armadilha de mão única (docs/release.md).
@@ -37,7 +37,7 @@ const DEFAULT_APK = path.join(
     'android/app/build/outputs/apk/prod/release/app-prod-universal-release.apk'
 );
 const DEFAULT_BACKEND = 'https://backend-gm.takeat.app';
-const EXPECTED_PACKAGE = 'com.takeat.totem';
+const EXPECTED_PACKAGE = 'com.takeat.tablet';
 /** versionCode = rc × 1000 + ABI (build.gradle); o universal termina em 999. */
 const UNIVERSAL_ABI_CODE = 999;
 const REQUIRED_ABIS = ['arm64-v8a', 'armeabi-v7a'];
@@ -59,8 +59,8 @@ function parseArgs(argv) {
     const args = {
         apk: DEFAULT_APK,
         notes: '',
-        backend: process.env.TOTEM_BACKEND_URL || DEFAULT_BACKEND,
-        email: process.env.TOTEM_RELEASE_EMAIL || '',
+        backend: process.env.TABLET_BACKEND_URL || DEFAULT_BACKEND,
+        email: process.env.TABLET_RELEASE_EMAIL || '',
         dryRun: false,
         yes: false,
         help: false,
@@ -78,7 +78,7 @@ function parseArgs(argv) {
         if (name === '--restaurantes') {
             die(
                 '--restaurantes não existe mais: toda versão publicada vale para ' +
-                    'todos os restaurantes com Totem (valide na bancada por adb antes)'
+                    'todos os restaurantes com Tablet (valide na bancada por adb antes)'
             );
         }
         if (name in takesValue) {
@@ -326,12 +326,12 @@ function validateApk({ badging, certs, expectedSha256 }) {
     }
     if (!expectedSha256) {
         errors.push(
-            'certificado esperado desconhecido: defina TOTEM_KEYSTORE_SHA256 ' +
+            'certificado esperado desconhecido: defina TABLET_KEYSTORE_SHA256 ' +
                 'ou tenha android/keystore.properties + keytool'
         );
     } else if (signer && signer.sha256 !== expectedSha256) {
         errors.push(
-            `certificado do APK (${signer.sha256}) não é o do keystore do totem ` +
+            `certificado do APK (${signer.sha256}) não é o do keystore do tablet ` +
                 `(${expectedSha256}): a frota recusaria com INSTALL_FAILED_UPDATE_INCOMPATIBLE`
         );
     }
@@ -348,18 +348,18 @@ function sha256File(file) {
     });
 }
 
-/** Fingerprint do certificado do totem.keystore via keytool (senha só por
+/** Fingerprint do certificado do tablet.keystore via keytool (senha só por
  *  env, nunca na linha de comando). */
 function keystoreFingerprint(repo = REPO, env = process.env) {
-    if (env.TOTEM_KEYSTORE_SHA256) {
-        const fromEnv = normalizeFingerprint(env.TOTEM_KEYSTORE_SHA256);
+    if (env.TABLET_KEYSTORE_SHA256) {
+        const fromEnv = normalizeFingerprint(env.TABLET_KEYSTORE_SHA256);
         if (!fromEnv) {
             die(
-                'TOTEM_KEYSTORE_SHA256 inválida: esperado o SHA-256 do certificado ' +
+                'TABLET_KEYSTORE_SHA256 inválida: esperado o SHA-256 do certificado ' +
                     '(64 hex, com ou sem ":")'
             );
         }
-        return { sha256: fromEnv, source: 'TOTEM_KEYSTORE_SHA256' };
+        return { sha256: fromEnv, source: 'TABLET_KEYSTORE_SHA256' };
     }
     const propsFile = path.join(repo, 'android', 'keystore.properties');
     if (!fs.existsSync(propsFile)) {
@@ -372,7 +372,7 @@ function keystoreFingerprint(repo = REPO, env = process.env) {
               repo,
               'android',
               'app',
-              props.storeFile || 'totem.keystore'
+              props.storeFile || 'tablet.keystore'
           );
     if (!fs.existsSync(storeFile)) {
         die(`keystore.properties aponta para ${storeFile}, que não existe`);
@@ -385,11 +385,11 @@ function keystoreFingerprint(repo = REPO, env = process.env) {
             '-keystore',
             storeFile,
             '-alias',
-            props.keyAlias || 'totem',
+            props.keyAlias || 'tablet',
             '-storepass:env',
-            'TOTEM_PUBLISH_STOREPASS',
+            'TABLET_PUBLISH_STOREPASS',
         ],
-        { env: { ...env, TOTEM_PUBLISH_STOREPASS: props.storePassword || '' } }
+        { env: { ...env, TABLET_PUBLISH_STOREPASS: props.storePassword || '' } }
     );
     const sha256 = parseKeytoolFingerprint(out);
     if (!sha256) {
@@ -442,7 +442,7 @@ async function publish({ backend, token, apk, notes }) {
         path.basename(apk)
     );
 
-    const res = await fetch(`${backend}/admin/totem/releases`, {
+    const res = await fetch(`${backend}/admin/tablet/releases`, {
         method: 'POST',
         headers: { authorization: `Bearer ${token}` },
         body: form,
@@ -451,7 +451,7 @@ async function publish({ backend, token, apk, notes }) {
     if (!res.ok) {
         const hint =
             res.status === 401
-                ? ' (TOTEM_RELEASE_TOKEN vencido? rode sem a env para logar com e-mail/senha)'
+                ? ' (TABLET_RELEASE_TOKEN vencido? rode sem a env para logar com e-mail/senha)'
                 : res.status === 403
                   ? ' (token de funcionário fora dos setores tech/devs?)'
                   : res.status === 409
@@ -499,7 +499,7 @@ const LEIAME_FILE = path.join(REPO, 'docs', 'releases-publicadas.md');
 function appendLeiame(entry, file = LEIAME_FILE) {
     const header = fs.existsSync(file)
         ? ''
-        : '# Releases publicadas do totem\n\nGerado por `npm run release:publish` (tools/release/publish.js); commitar junto da release.\n\n';
+        : '# Releases publicadas do tablet\n\nGerado por `npm run release:publish` (tools/release/publish.js); commitar junto da release.\n\n';
     fs.appendFileSync(file, `${header}${entry}\n`);
     return file;
 }
@@ -525,7 +525,7 @@ function askSecret(question) {
     if (!process.stdin.isTTY) {
         die(
             'sem terminal interativo para pedir a senha: defina ' +
-                'TOTEM_RELEASE_PASSWORD ou TOTEM_RELEASE_TOKEN'
+                'TABLET_RELEASE_PASSWORD ou TABLET_RELEASE_TOKEN'
         );
     }
     return new Promise((resolve) => {
@@ -584,8 +584,8 @@ function gitCommit(repo = REPO) {
 const USAGE = `uso: npm run release:publish -- [--apk <path>] [--notes <texto>]
                                     [--backend <url>] [--email <login>] [--dry-run] [--yes]
 Confere pacote/versionCode/versionName/ABIs (aapt2) e o certificado (apksigner ×
-keystore do totem) do app-prod-universal-release.apk e publica em
-Totem › Atualizações do app, para TODOS os restaurantes com Totem (sem canário:
+keystore do tablet) do app-prod-universal-release.apk e publica em
+Devs › Atualizações do tablet, para TODOS os restaurantes com Tablet (sem canário:
 valide na bancada por adb antes). Detalhes no cabeçalho de tools/release/publish.js.`;
 
 async function main(argv) {
@@ -657,7 +657,7 @@ async function main(argv) {
         `esperado:     ${expected.sha256 || '—'} (${expected.source || 'desconhecido'})`
     );
     log(`backend:      ${args.backend}`);
-    log('liberada p/:  todos os restaurantes com Totem');
+    log('liberada p/:  todos os restaurantes com Tablet');
     log(`notas:        ${notes || '—'}`);
 
     const errors = validateApk({
@@ -674,7 +674,7 @@ async function main(argv) {
         return 2;
     }
     log('');
-    log('conferência OK: universal, assinado com o certificado do totem.');
+    log('conferência OK: universal, assinado com o certificado do tablet.');
 
     if (args.dryRun) {
         log('--dry-run: nada publicado.');
@@ -691,11 +691,11 @@ async function main(argv) {
         }
     }
 
-    let token = process.env.TOTEM_RELEASE_TOKEN || '';
+    let token = process.env.TABLET_RELEASE_TOKEN || '';
     if (!token) {
         const email = args.email || (await ask('e-mail do painel interno: '));
         const password =
-            process.env.TOTEM_RELEASE_PASSWORD || (await askSecret('senha: '));
+            process.env.TABLET_RELEASE_PASSWORD || (await askSecret('senha: '));
         token = await login(args.backend, email.trim(), password);
     }
 

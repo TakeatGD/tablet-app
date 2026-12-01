@@ -1,62 +1,42 @@
-// ABOUTME: Render do composition root App.tsx (Onda 3, RENDER) — só o wiring:
-// gate da splash (config null), WebView × overlay de erro conforme a recovery,
-// gesto oculto e abertura da config pela bridge, e o registro/limpeza dos
-// event emitters. useAppConfig/useWebViewRecovery/createBridgeRouter/WebView/
-// ConfigScreen/CaptureHosts são mockados; Splash e useHiddenGesture são reais.
+// ABOUTME: Render do composition root App.tsx — só o wiring: gate da splash
+// (config null), WebView × overlay de erro conforme a recovery, gesto oculto,
+// leitura do token do front, update automático do boot e a tela
+// "Atualizando". useAppConfig/useWebViewRecovery/WebView/ConfigScreen e o
+// autoUpdate são mockados; Splash, useHiddenGesture e o parse do token são
+// reais.
 jest.mock('../utils/fileLogger');
 
-// WebView nativo → View marcada (não montamos o webview real no jsdom).
-// Encaminha onMessage/onShouldStartLoadWithRequest pro teste inspecionar e
-// expõe postMessage/reload no ref (usados pelo App) via imperative handle.
-const mockPostMessage = jest.fn();
+const mockInjectJavaScript = jest.fn();
+const mockGoBack = jest.fn();
 jest.mock('react-native-webview', () => {
     const rn = require('react-native');
     const ReactLib = require('react');
     return {
         __esModule: true,
         WebView: ReactLib.forwardRef(
-            (
-                props: {
-                    onMessage?: unknown;
-                    onShouldStartLoadWithRequest?: unknown;
-                },
-                ref: unknown
-            ) => {
+            (props: Record<string, unknown>, ref: unknown) => {
                 ReactLib.useImperativeHandle(ref, () => ({
-                    postMessage: mockPostMessage,
+                    injectJavaScript: mockInjectJavaScript,
+                    goBack: mockGoBack,
                     reload: jest.fn(),
                 }));
                 return ReactLib.createElement(rn.View, {
                     testID: 'webview',
                     onMessage: props.onMessage,
+                    onLoadEnd: props.onLoadEnd,
                     onShouldStartLoadWithRequest:
                         props.onShouldStartLoadWithRequest,
+                    applicationNameForUserAgent:
+                        props.applicationNameForUserAgent,
                 });
             }
         ),
     };
 });
 
-// Host de captura offscreen → nada (tem cadeia RNFS/view-shot).
-jest.mock('../printing/nfce/HtmlCaptureHost', () => ({
-    HtmlCaptureHost: () => null,
-}));
-
-// Emitters espontâneos RN→web + gates de ciclo de vida (12/0804): o App
-// consulta printQueue.size e isTefBusy() no reload diário/gesto/overlay.
-jest.mock('../printing/printerService', () => ({
-    setBridgeEventEmitter: jest.fn(),
-    printQueue: { size: 0 },
-}));
-jest.mock('../tef/tefService', () => ({
-    setTefEventEmitter: jest.fn(),
-    isTefBusy: jest.fn(() => false),
-}));
-
 // Reload diário: no-op (coberto em useDailyReload.test).
 jest.mock('../hooks/useDailyReload', () => ({ useDailyReload: jest.fn() }));
 
-// ConfigScreen → espião das props (visible). Retorna null.
 let mockConfigScreenSpy: jest.Mock;
 jest.mock('../config/ConfigScreen', () => ({
     ConfigScreen: (props: { visible: boolean }) => {
@@ -65,20 +45,6 @@ jest.mock('../config/ConfigScreen', () => ({
     },
 }));
 
-// Bridge: captura (setLastHello, openConfig) e devolve um router inerte.
-let mockBridgeArgs: { setHello: (h: string) => void; openConfig: () => void };
-let mockHandleRawMessage: jest.Mock;
-jest.mock('../bridge/createBridgeRouter', () => ({
-    createBridgeRouter: (
-        setHello: (h: string) => void,
-        openConfig: () => void
-    ) => {
-        mockBridgeArgs = { setHello, openConfig };
-        return { handleRawMessage: mockHandleRawMessage };
-    },
-}));
-
-// useAppConfig / useWebViewRecovery dirigíveis por variável de módulo.
 let mockAppCfg: {
     config: unknown;
     activeUrl: string;
@@ -86,7 +52,7 @@ let mockAppCfg: {
 };
 jest.mock('../hooks/useAppConfig', () => ({
     __esModule: true,
-    TOTEM_URL: 'https://auto.takeat.app',
+    TOTEM_URL: 'https://main.dhs1151rg8mt8.amplifyapp.com',
     useAppConfig: (onUrlChanged: () => void) => {
         void onUrlChanged;
         return mockAppCfg;
@@ -98,12 +64,32 @@ jest.mock('../hooks/useWebViewRecovery', () => ({
     useWebViewRecovery: () => mockRecovery,
 }));
 
+jest.mock('../update/appUpdate', () => ({
+    reportPendingUpdateOutcome: jest.fn(() => Promise.resolve()),
+}));
+jest.mock('../update/autoUpdate', () => ({
+    runAutoUpdate: jest.fn(() => Promise.resolve('none')),
+    shouldRunOnBoot: jest.fn(() => Promise.resolve(true)),
+}));
+jest.mock('../utils/backend', () => ({
+    ...jest.requireActual('../utils/backend'),
+    rememberAuthToken: jest.fn(),
+    setBackendUrl: jest.fn(),
+}));
+
 import { render, screen, fireEvent, act } from '../test-utils/renderHarness';
 import React from 'react';
-import App from '../App';
+import App, { UPDATING_TEXT } from '../App';
 import { makeAppConfig } from '../test-utils/makeAppConfig';
-import { setBridgeEventEmitter } from '../printing/printerService';
-import { isTefBusy, setTefEventEmitter } from '../tef/tefService';
+import { runAutoUpdate, shouldRunOnBoot } from '../update/autoUpdate';
+import {
+    READ_TOKEN_SCRIPT,
+    rememberAuthToken,
+    setBackendUrl,
+} from '../utils/backend';
+
+const HOST = 'https://main.dhs1151rg8mt8.amplifyapp.com';
+const JWT = 'eyJhbGciOiJIUzI1NiJ9.eyJpZCI6Mn0.c2lnbmF0dXJh';
 
 const healthyRecovery = () => ({
     loaded: true,
@@ -117,23 +103,42 @@ const healthyRecovery = () => ({
     handleRenderProcessGone: jest.fn(),
 });
 
+const tokenMessage = (
+    url = `${HOST}/menu`,
+    token: unknown = JSON.stringify(JWT)
+) => ({
+    nativeEvent: {
+        url,
+        data: JSON.stringify({ type: 'TAKEAT_TABLET_TOKEN', token }),
+    },
+});
+
+const flush = async () => {
+    await act(async () => {
+        for (let i = 0; i < 5; i++) {
+            await Promise.resolve();
+        }
+    });
+};
+
 describe('App (composition root)', () => {
     beforeEach(() => {
         jest.clearAllMocks();
         mockConfigScreenSpy = jest.fn();
-        mockHandleRawMessage = jest.fn(() => Promise.resolve(null));
         mockAppCfg = {
             config: makeAppConfig(),
-            activeUrl: 'https://auto.takeat.app',
+            activeUrl: HOST,
             handleConfigSave: jest.fn(),
         };
         mockRecovery = healthyRecovery();
+        (shouldRunOnBoot as jest.Mock).mockResolvedValue(true);
+        (runAutoUpdate as jest.Mock).mockResolvedValue('none');
     });
 
     it('config null → só a splash mínima (sem WebView, sem ConfigScreen)', () => {
         mockAppCfg.config = null;
         render(<App />);
-        expect(screen.getByText('Totem Takeat')).toBeTruthy();
+        expect(screen.getByText('Takeat')).toBeTruthy();
         expect(screen.queryByTestId('webview')).toBeNull();
         expect(mockConfigScreenSpy).not.toHaveBeenCalled();
     });
@@ -142,9 +147,22 @@ describe('App (composition root)', () => {
         render(<App />);
         expect(screen.getByTestId('webview')).toBeTruthy();
         expect(screen.queryByText(/Sem conexão/)).toBeNull();
-        // ConfigScreen presente porém oculto.
-        expect(mockConfigScreenSpy).toHaveBeenCalled();
         expect(mockConfigScreenSpy.mock.calls[0][0].visible).toBe(false);
+    });
+
+    it('UA leva a versão do shell (TakeatTablet/…)', () => {
+        render(<App />);
+        expect(
+            screen.getByTestId('webview').props.applicationNameForUserAgent
+        ).toMatch(/^TakeatTablet\//);
+    });
+
+    it('backend da tela oculta vai para o shell', () => {
+        mockAppCfg.config = makeAppConfig({
+            backendUrl: 'http://localhost:3333',
+        });
+        render(<App />);
+        expect(setBackendUrl).toHaveBeenCalledWith('http://localhost:3333');
     });
 
     it('recovery.failed → overlay de erro (Sem conexão) sobre o WebView', () => {
@@ -163,41 +181,17 @@ describe('App (composition root)', () => {
     it('recovery ainda carregando (loaded=false) → overlay SEM erro', () => {
         mockRecovery = { ...healthyRecovery(), loaded: false };
         render(<App />);
-        // Overlay presente (Splash), mas conexão ok → sem mensagem de erro.
-        expect(screen.getByText('Totem Takeat')).toBeTruthy();
+        expect(screen.getByText('Takeat')).toBeTruthy();
         expect(screen.queryByText(/Sem conexão/)).toBeNull();
     });
 
-    it('gesto oculto: 7 toques no canto → ConfigScreen visible=true', () => {
+    it('gesto oculto: 7 toques → ConfigScreen visible=true', () => {
         render(<App />);
         const area = screen.getByTestId('config-gesture-area');
         for (let i = 0; i < 7; i++) {
             fireEvent.press(area);
         }
-        const last = mockConfigScreenSpy.mock.calls.at(-1)?.[0];
-        expect(last.visible).toBe(true);
-    });
-
-    it('gesto oculto IGNORADO com transação TEF em curso (12.3/0804)', () => {
-        (isTefBusy as jest.Mock).mockReturnValue(true);
-        render(<App />);
-        const area = screen.getByTestId('config-gesture-area');
-        for (let i = 0; i < 7; i++) {
-            fireEvent.press(area);
-        }
-        const last = mockConfigScreenSpy.mock.calls.at(-1)?.[0];
-        // O modal de config cobriria os prompts do TEF — gesto não abre.
-        expect(last.visible).toBe(false);
-        (isTefBusy as jest.Mock).mockReturnValue(false);
-    });
-
-    it('blip de rede com TEF ocupado NÃO cobre a tela (12.2/0804)', () => {
-        (isTefBusy as jest.Mock).mockReturnValue(true);
-        mockRecovery = { ...healthyRecovery(), connected: false };
-        render(<App />);
-        // A Splash de erro esconderia "insira o cartão"/senha do pinpad.
-        expect(screen.queryByText(/Sem conexão/)).toBeNull();
-        (isTefBusy as jest.Mock).mockReturnValue(false);
+        expect(mockConfigScreenSpy.mock.calls.at(-1)?.[0].visible).toBe(true);
     });
 
     it('menos de 7 toques → config continua oculta', () => {
@@ -206,115 +200,115 @@ describe('App (composition root)', () => {
         for (let i = 0; i < 6; i++) {
             fireEvent.press(area);
         }
-        const last = mockConfigScreenSpy.mock.calls.at(-1)?.[0];
-        expect(last.visible).toBe(false);
+        expect(mockConfigScreenSpy.mock.calls.at(-1)?.[0].visible).toBe(false);
     });
 
-    it('bridge openConfig → abre a ConfigScreen', () => {
+    it('loadEnd → repassa à recovery e pede o token ao front', () => {
         render(<App />);
+        const event = { nativeEvent: { url: HOST } };
         act(() => {
-            mockBridgeArgs.openConfig();
+            screen.getByTestId('webview').props.onLoadEnd(event);
         });
-        const last = mockConfigScreenSpy.mock.calls.at(-1)?.[0];
-        expect(last.visible).toBe(true);
+        expect(mockRecovery.handleLoadEnd).toHaveBeenCalledWith(event);
+        expect(mockInjectJavaScript).toHaveBeenCalledWith(READ_TOKEN_SCRIPT);
     });
 
-    it('onMessage do WebView → roteia a mensagem crua pela bridge', async () => {
+    it('token do front → guarda e roda o update do boot UMA vez', async () => {
         render(<App />);
         const webview = screen.getByTestId('webview');
         await act(async () => {
-            webview.props.onMessage({ nativeEvent: { data: '{"t":"HELLO"}' } });
-            await Promise.resolve();
+            webview.props.onMessage(tokenMessage());
         });
-        expect(mockHandleRawMessage).toHaveBeenCalledWith('{"t":"HELLO"}');
-        // Resposta null → não reposta nada pro WebView.
-        expect(mockPostMessage).not.toHaveBeenCalled();
+        await flush();
+        expect(rememberAuthToken).toHaveBeenCalledWith(JWT);
+        expect(runAutoUpdate).toHaveBeenCalledWith(
+            'boot',
+            expect.any(Function)
+        );
+
+        await act(async () => {
+            webview.props.onMessage(tokenMessage());
+        });
+        await flush();
+        expect(rememberAuthToken).toHaveBeenCalledTimes(2);
+        expect(runAutoUpdate).toHaveBeenCalledTimes(1);
     });
 
-    it('onMessage com resposta não-nula → reposta pro WebView', async () => {
-        mockHandleRawMessage = jest.fn(() => Promise.resolve('{"ok":1}'));
+    it('janela das 04:00 já cumprida → boot não instala', async () => {
+        (shouldRunOnBoot as jest.Mock).mockResolvedValue(false);
         render(<App />);
-        const webview = screen.getByTestId('webview');
         await act(async () => {
-            webview.props.onMessage({ nativeEvent: { data: 'x' } });
-            await Promise.resolve();
+            screen.getByTestId('webview').props.onMessage(tokenMessage());
         });
-        expect(mockPostMessage).toHaveBeenCalledWith('{"ok":1}');
+        await flush();
+        expect(rememberAuthToken).toHaveBeenCalledWith(JWT);
+        expect(runAutoUpdate).not.toHaveBeenCalled();
     });
 
-    // --- Guarda de origem do onMessage (P2 09/09): postMessage é global
-    // no WebView; só documento da allowlist alcança a bridge. ------------
-    it('onMessage com url do host ativo → roteia normal', async () => {
+    it('sem login (token null) → nada guardado, nada consultado', async () => {
         render(<App />);
-        const webview = screen.getByTestId('webview');
         await act(async () => {
-            webview.props.onMessage({
-                nativeEvent: {
-                    data: '{"t":"PAY"}',
-                    url: 'https://auto.takeat.app/payment',
-                },
+            screen
+                .getByTestId('webview')
+                .props.onMessage(tokenMessage(`${HOST}/login`, null));
+        });
+        await flush();
+        expect(rememberAuthToken).not.toHaveBeenCalled();
+        expect(runAutoUpdate).not.toHaveBeenCalled();
+    });
+
+    it('mensagem de origem fora da allowlist → descartada', async () => {
+        render(<App />);
+        await act(async () => {
+            screen
+                .getByTestId('webview')
+                .props.onMessage(tokenMessage('https://evil.example.com/'));
+        });
+        await flush();
+        expect(rememberAuthToken).not.toHaveBeenCalled();
+    });
+
+    it('mensagem que não é do token → ignorada', async () => {
+        render(<App />);
+        await act(async () => {
+            screen.getByTestId('webview').props.onMessage({
+                nativeEvent: { url: HOST, data: '{"t":"HELLO"}' },
             });
-            await Promise.resolve();
         });
-        expect(mockHandleRawMessage).toHaveBeenCalledWith('{"t":"PAY"}');
+        await flush();
+        expect(rememberAuthToken).not.toHaveBeenCalled();
     });
 
-    it('onMessage de origem fora da allowlist → descartado sem eco', async () => {
-        mockHandleRawMessage = jest.fn(() => Promise.resolve('{"ok":1}'));
+    it('instalando → tela "Atualizando"; falhou → some', async () => {
+        let finish: (r: string) => void = () => undefined;
+        (runAutoUpdate as jest.Mock).mockImplementation(
+            (_reason: string, onInstalling: () => void) => {
+                onInstalling();
+                return new Promise((r) => {
+                    finish = r;
+                });
+            }
+        );
         render(<App />);
-        const webview = screen.getByTestId('webview');
         await act(async () => {
-            webview.props.onMessage({
-                nativeEvent: {
-                    data: '{"t":"PAY"}',
-                    url: 'https://evil.example.com/',
-                },
-            });
-            await Promise.resolve();
+            screen.getByTestId('webview').props.onMessage(tokenMessage());
         });
-        expect(mockHandleRawMessage).not.toHaveBeenCalled();
-        expect(mockPostMessage).not.toHaveBeenCalled();
+        await flush();
+        expect(screen.getByText(UPDATING_TEXT)).toBeTruthy();
+        expect(screen.queryByText(/Sem conexão/)).toBeNull();
+        await act(async () => {
+            finish('failed');
+        });
+        await flush();
+        expect(screen.queryByText(UPDATING_TEXT)).toBeNull();
     });
 
-    it('onMessage de about:blank (boot frio) → roteia', async () => {
-        render(<App />);
-        const webview = screen.getByTestId('webview');
-        await act(async () => {
-            webview.props.onMessage({
-                nativeEvent: { data: '{"t":"HELLO"}', url: 'about:blank' },
-            });
-            await Promise.resolve();
-        });
-        expect(mockHandleRawMessage).toHaveBeenCalledWith('{"t":"HELLO"}');
-    });
-
-    it('onMessage SEM url (WebView velho / getUrl null) → fail-open', async () => {
-        render(<App />);
-        const webview = screen.getByTestId('webview');
-        await act(async () => {
-            webview.props.onMessage({ nativeEvent: { data: '{"t":"X"}' } });
-            await Promise.resolve();
-        });
-        expect(mockHandleRawMessage).toHaveBeenCalledWith('{"t":"X"}');
-    });
-
-    it('onShouldStartLoadWithRequest: host takeat.app permitido, externo bloqueado', () => {
+    it('onShouldStartLoadWithRequest: host ativo e takeat.app permitidos, externo bloqueado', () => {
         render(<App />);
         const guard = screen.getByTestId('webview').props
             .onShouldStartLoadWithRequest as (r: { url: string }) => boolean;
-        expect(guard({ url: 'https://auto.takeat.app/menu' })).toBe(true);
-        expect(guard({ url: 'https://sub.takeat.app/x' })).toBe(true);
+        expect(guard({ url: `${HOST}/menu` })).toBe(true);
+        expect(guard({ url: 'https://gd.takeat.app/x' })).toBe(true);
         expect(guard({ url: 'https://evil.example.com/' })).toBe(false);
-    });
-
-    it('registra os event emitters no mount e limpa no unmount', () => {
-        const view = render(<App />);
-        expect(setBridgeEventEmitter).toHaveBeenCalledWith(
-            expect.any(Function)
-        );
-        expect(setTefEventEmitter).toHaveBeenCalledWith(expect.any(Function));
-        view.unmount();
-        expect(setBridgeEventEmitter).toHaveBeenLastCalledWith(null);
-        expect(setTefEventEmitter).toHaveBeenLastCalledWith(null);
     });
 });

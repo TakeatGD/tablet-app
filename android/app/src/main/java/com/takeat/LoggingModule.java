@@ -52,7 +52,11 @@ public class LoggingModule extends ReactContextBaseJavaModule {
     // (NativeCrashHandler), lido no worker de envio — sem barreira não há
     // happens-before. Token NUNCA público: escrita só pelo setter.
     private static volatile String sAuthToken = null;
-    private static final String BASE_URL = "https://backend-gm.takeat.app";
+    private static final String BASE_URL = "https://backend-gd.takeat.app";
+    // Backend da tela oculta (vazio = BASE_URL). O token vem do front, então
+    // o log tem que ir para o MESMO backend que o front usa: um front de
+    // bancada com token local mandando log para produção dá 401 mudo.
+    private static volatile String sBackendUrl = null;
     // Worker ÚNICO do transporte (15.7/0804): thread nova POR log virava
     // dezenas de threads numa rajada (ex.: fila indo pra dead-letter);
     // serial preserva a ordem dos logs e limita o custo. Daemon: nunca
@@ -67,7 +71,7 @@ public class LoggingModule extends ReactContextBaseJavaModule {
     // de setters que o JS nunca chamava, e todo log chegava ao backend com
     // appVersion/integrationName null.
     private static final String APP_VERSION = BuildConfig.VERSION_NAME;
-    private static final String INTEGRATION_NAME = "totem";
+    private static final String INTEGRATION_NAME = "tablet";
     private static final String LOG_TAG = "LoggingModule";
     // Package-private: o NativeCrashHandler grava/lê o crash report no
     // MESMO prefs — renomear aqui sem o outro lado tornaria o report
@@ -75,6 +79,7 @@ public class LoggingModule extends ReactContextBaseJavaModule {
     static final String PREFS_NAME = "TakeAtApp";
     private static final String PREFS_KEY_AUTH_TOKEN = "auth_token";
     private static final String PREFS_KEY_TERMINAL_ID = "terminal_id";
+    private static final String PREFS_KEY_BACKEND_URL = "backend_url";
     private static final String PREFS_KEY_TRANSPORT_FAILURES = "log_transport_failures";
 
     // Terminal da tela oculta (sitefTerminal) — identifica o aparelho. Dois
@@ -231,9 +236,45 @@ public class LoggingModule extends ReactContextBaseJavaModule {
         promise.resolve(sTransportFailures);
     }
 
-    /** Rota própria do totem: até a rc8 era a /pos/android/log, do
-     *  takeat-pos-app, e o backend só guarda o que chega nesta. */
-    private static final String LOG_PATH = "/waiter/totem/android/log";
+    /** Rota do tablet: mesmo corpo da /waiter/totem/android/log, com o
+     *  token do restaurante que o front usa. */
+    private static final String LOG_PATH = "/restaurants/tablet/android/log";
+
+    static String backendUrl() {
+        String custom = sBackendUrl;
+        if (custom == null) {
+            return BASE_URL;
+        }
+        String trimmed = custom.trim();
+        while (trimmed.endsWith("/")) {
+            trimmed = trimmed.substring(0, trimmed.length() - 1);
+        }
+        return trimmed.isEmpty() ? BASE_URL : trimmed;
+    }
+
+    @ReactMethod
+    public void setBackendUrl(String backendUrl) {
+        sBackendUrl = backendUrl;
+        try {
+            getReactApplicationContext()
+                .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                .edit()
+                .putString(PREFS_KEY_BACKEND_URL, backendUrl)
+                .apply();
+        } catch (Exception e) {
+            Log.e(LOG_TAG, "Failed to persist backend url", e);
+        }
+    }
+
+    static void seedBackendUrlFromPrefs(Context context) {
+        try {
+            sBackendUrl = context
+                .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                .getString(PREFS_KEY_BACKEND_URL, null);
+        } catch (Exception e) {
+            Log.e(LOG_TAG, "Failed to read backend url", e);
+        }
+    }
 
     /**
      * Transporte ÚNICO do log remoto (POST no worker serial) — antes o
@@ -254,7 +295,7 @@ public class LoggingModule extends ReactContextBaseJavaModule {
             boolean delivered = false;
             HttpURLConnection conn = null;
             try {
-                URL url = new URL(BASE_URL + LOG_PATH);
+                URL url = new URL(backendUrl() + LOG_PATH);
                 conn = (HttpURLConnection) url.openConnection();
                 conn.setRequestMethod("POST");
                 conn.setConnectTimeout(5000);
@@ -378,127 +419,5 @@ public class LoggingModule extends ReactContextBaseJavaModule {
         Promise promise
     ) {
         sendLogStatic(logType, bundleData, errorMessage, promise::resolve);
-    }
-
-    static final String TRACE_EXPORT_DIR = "trace-tef";
-    private static final String TRACE_DOWNLOADS_DIR = "TakeatTotem";
-    private static final int TRACE_SEARCH_DEPTH = 4;
-
-    /**
-     * Junta o trace da CliSiTef ({@code CliSiTef.dmp.N}, criptografado — só o
-     * suporte da Fiserv lê) num zip que o gerenciador de arquivos alcança. O
-     * original mora no files/ privado, e o APK de produção não é debuggable
-     * nem tem backup. No Android 10+ o zip vai pro Download/ público pelo
-     * MediaStore (o Android 11+ esconde o Android/data dos gerenciadores);
-     * abaixo disso (K2, API 25) fica no diretório externo do app, que lá
-     * ainda aparece e dispensa a permissão de escrita.
-     */
-    @ReactMethod
-    public void exportTefTrace(Promise promise) {
-        Context context = getReactApplicationContext();
-        File dataDir = new File(context.getApplicationInfo().dataDir);
-        List<File> found = new ArrayList<>();
-        collectTraceFiles(dataDir, TRACE_SEARCH_DEPTH, found);
-        WritableMap result = Arguments.createMap();
-        result.putString("searched", dataDir.getAbsolutePath());
-        WritableArray files = Arguments.createArray();
-        result.putArray("files", files);
-        if (found.isEmpty()) {
-            promise.resolve(result);
-            return;
-        }
-        String stamp = new SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(new Date());
-        String name = "trace-tef-" + stamp + ".zip";
-        try {
-            List<String> zipped;
-            String path;
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                String relativePath = Environment.DIRECTORY_DOWNLOADS + "/" + TRACE_DOWNLOADS_DIR;
-                ContentResolver resolver = context.getContentResolver();
-                ContentValues values = new ContentValues();
-                values.put(MediaStore.MediaColumns.DISPLAY_NAME, name);
-                values.put(MediaStore.MediaColumns.MIME_TYPE, "application/zip");
-                values.put(MediaStore.MediaColumns.RELATIVE_PATH, relativePath);
-                values.put(MediaStore.MediaColumns.IS_PENDING, 1);
-                Uri uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values);
-                if (uri == null) {
-                    throw new IOException("MediaStore recusou criar " + name);
-                }
-                try (OutputStream out = resolver.openOutputStream(uri)) {
-                    if (out == null) {
-                        throw new IOException("MediaStore não abriu " + name);
-                    }
-                    zipped = zipTraceFiles(dataDir, found, out);
-                } catch (IOException | RuntimeException e) {
-                    resolver.delete(uri, null, null);
-                    throw e;
-                }
-                values.clear();
-                values.put(MediaStore.MediaColumns.IS_PENDING, 0);
-                resolver.update(uri, values, null, null);
-                path = relativePath + "/" + name;
-            } else {
-                File external = context.getExternalFilesDir(null);
-                if (external == null) {
-                    throw new IOException("armazenamento externo indisponível");
-                }
-                File dir = new File(external, TRACE_EXPORT_DIR);
-                if (!dir.isDirectory() && !dir.mkdirs()) {
-                    throw new IOException("não criou " + dir.getAbsolutePath());
-                }
-                File target = new File(dir, name);
-                try (OutputStream out = new FileOutputStream(target)) {
-                    zipped = zipTraceFiles(dataDir, found, out);
-                }
-                path = target.getAbsolutePath();
-            }
-            for (String entry : zipped) {
-                files.pushString(entry);
-            }
-            result.putString("path", path);
-            promise.resolve(result);
-        } catch (IOException e) {
-            promise.reject("TRACE_EXPORT_FAILED", e.getMessage(), e);
-        }
-    }
-
-    /** Grava cada arquivo de {@code found} no zip, com o caminho relativo a
-     *  {@code root} como nome da entrada. Devolve os nomes gravados. */
-    static List<String> zipTraceFiles(File root, List<File> found, OutputStream out)
-            throws IOException {
-        List<String> zipped = new ArrayList<>();
-        String rootPath = root.getAbsolutePath() + File.separator;
-        ZipOutputStream zip = new ZipOutputStream(out);
-        byte[] buffer = new byte[8192];
-        for (File src : found) {
-            String relative = src.getAbsolutePath().substring(rootPath.length());
-            zip.putNextEntry(new ZipEntry(relative));
-            try (InputStream in = new FileInputStream(src)) {
-                int read;
-                while ((read = in.read(buffer)) != -1) {
-                    zip.write(buffer, 0, read);
-                }
-            }
-            zip.closeEntry();
-            zipped.add(relative);
-        }
-        zip.finish();
-        return zipped;
-    }
-
-    static void collectTraceFiles(File dir, int depth, List<File> out) {
-        File[] entries = dir.listFiles();
-        if (entries == null) {
-            return;
-        }
-        for (File entry : entries) {
-            if (entry.isDirectory()) {
-                if (depth > 0) {
-                    collectTraceFiles(entry, depth - 1, out);
-                }
-            } else if (entry.getName().toLowerCase(Locale.US).contains(".dmp")) {
-                out.add(entry);
-            }
-        }
     }
 }

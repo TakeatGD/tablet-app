@@ -16,6 +16,8 @@ interface KioskNativeExtra {
     suspendKiosk?: () => Promise<boolean>;
     resumeKiosk?: () => Promise<boolean>;
     uninstallApp?: () => Promise<boolean>;
+    isLegacyAppInstalled?: () => Promise<boolean>;
+    uninstallLegacyApp?: () => Promise<boolean>;
 }
 
 /** Fail-closed: sem resposta, a UI mostra "Ativo". Um toggle que diz
@@ -39,7 +41,7 @@ export const getKioskState = async (): Promise<KioskState> => {
 };
 
 /** Desliga o kiosk até alguém religar e sai do lock task agora. O app
- *  continua na frente — sair do totem é decisão de quem está no aparelho. */
+ *  continua na frente — sair do app é decisão de quem está no aparelho. */
 export const suspendKiosk = async (): Promise<void> => {
     await native().suspendKiosk?.();
 };
@@ -52,4 +54,19 @@ export const resumeKiosk = async (): Promise<void> => {
  *  o diálogo do sistema — não há desinstalação silenciosa). */
 export const uninstallApp = async (): Promise<void> => {
     await native().uninstallApp?.();
+};
+
+/** O app antigo (`com.tablettakeat`) ainda está instalado? null = não deu
+ *  para saber (APK sem o método). */
+export const isLegacyAppInstalled = async (): Promise<boolean | null> => {
+    try {
+        return (await native().isLegacyAppInstalled?.()) ?? null;
+    } catch {
+        return null;
+    }
+};
+
+/** Abre o desinstalador do Android para o app antigo. */
+export const uninstallLegacyApp = async (): Promise<void> => {
+    await native().uninstallLegacyApp?.();
 };

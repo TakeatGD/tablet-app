@@ -81,7 +81,7 @@ final class WatchdogCore {
 
     boolean isActivityResumed();
 
-    /** Gate de dinheiro: {@link FiservSitefModule#isTransactionActive()}. */
+    /** Operação que nunca pode ser interrompida. O tablet não tem: sempre false. */
     boolean isTransactionActive();
 
     /** Última batida JS (uptime ms); 0 = nunca → vigia JS desarmado. */

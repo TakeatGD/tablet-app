@@ -29,13 +29,20 @@ public class ProtectionSuspensionTest {
   }
 
   @Test
-  public void watchdogNasceDesligado() {
-    assertTrue(WatchdogSuspension.isSuspended(appContext));
+  public void watchdogNasceLigado() {
+    assertFalse(WatchdogSuspension.isSuspended(appContext));
   }
 
   @Test
   public void kioskNasceLigado() {
     assertFalse(ProtectionSuspension.isSuspended(appContext, "kiosk"));
+  }
+
+  @Test
+  public void desligadoContinuaDesligadoDepoisDeReboot() {
+    assertTrue(WatchdogSuspension.suspend(appContext));
+    assertTrue(
+        WatchdogSuspension.isSuspended(appContext.getApplicationContext()));
   }
 
   @Test

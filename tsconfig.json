@@ -1,5 +1,5 @@
 {
-    // Gate de typecheck: `npm run typecheck` (tsc --noEmit), rodado no CI.
+    // Gate de typecheck: `npm run typecheck` (tsc --noEmit).
     // Por que TS 5.0.4 (e não 4.8.4 do template RN 0.71): o fast-check@4
     // publica typings com `<const T>` (sintaxe TS >= 5.0); sob 4.8.4 o .d.ts
     // nem PARSEAVA e o erro de sintaxe suprimia toda a checagem semântica do
@@ -23,6 +23,7 @@
         "babel.config.js",
         "metro.config.js",
         "jest.config.js",
-        "eslint.config.mjs"
+        "eslint.config.mjs",
+        "staging"
     ]
 }

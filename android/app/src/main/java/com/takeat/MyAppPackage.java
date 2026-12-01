@@ -24,17 +24,7 @@ public class MyAppPackage implements ReactPackage {
        modules.add(new WatchdogModule(reactContext));
        modules.add(new MemoryPressureModule(reactContext));
        modules.add(new TotemConfigModule(reactContext));
-       modules.add(new KeyboardModule(reactContext));
        modules.add(new KioskModule(reactContext));
-       modules.add(new SunmiK2PrinterModule(reactContext));
-       // Impressora do Elgin MK15 (TP.3). Instanciado em TODO device,
-       // inclusive K2 — o construtor e os campos são livres de classes
-       // com.elgin.* de propósito, para o SDK da Elgin não ser carregado
-       // fora do MK15. Ver REGRA DE CONVIVÊNCIA no ElginPrinterModule.
-       modules.add(new ElginPrinterModule(reactContext));
-       // Impressora dos quiosques Gertec (serviço Topwise por AIDL).
-       modules.add(new GertecPrinterModule(reactContext));
-       modules.add(new FiservSitefModule(reactContext));
        modules.add(new AppUpdateModule(reactContext));
 
        return modules;

@@ -6,6 +6,7 @@ import android.app.admin.DevicePolicyManager;
 import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
+import android.content.pm.PackageManager;
 import android.net.Uri;
 import android.util.Log;
 
@@ -235,6 +236,52 @@ public class KioskModule extends ReactContextBaseJavaModule {
             ProtectionSuspension.resume(activity, SUSPENSION);
             Intent intent = new Intent(Intent.ACTION_DELETE);
             intent.setData(Uri.parse("package:" + pkg));
+            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            KeepAliveService.allowExternalScreen();
+            activity.startActivity(intent);
+            promise.resolve(true);
+          } catch (Exception e) {
+            promise.reject("UNINSTALL_FAILED", e.getMessage());
+          }
+        });
+  }
+
+  /** App antigo do tablet (React Native, sem kiosk nem update). Convive com
+   *  este até o suporte desinstalar; com ele instalado o cliente ainda
+   *  acharia no launcher um app que não volta sozinho. */
+  static final String LEGACY_PACKAGE = "com.tablettakeat";
+
+  static boolean isPackageInstalled(PackageManager pm, String pkg) {
+    try {
+      pm.getPackageInfo(pkg, 0);
+      return true;
+    } catch (PackageManager.NameNotFoundException e) {
+      return false;
+    }
+  }
+
+  @ReactMethod
+  public void isLegacyAppInstalled(Promise promise) {
+    promise.resolve(
+        isPackageInstalled(getReactApplicationContext().getPackageManager(), LEGACY_PACKAGE));
+  }
+
+  @ReactMethod
+  public void uninstallLegacyApp(Promise promise) {
+    Activity activity = getCurrentActivity();
+    if (activity == null) {
+      promise.reject("NO_ACTIVITY", "Activity indisponível");
+      return;
+    }
+    if (!isPackageInstalled(activity.getPackageManager(), LEGACY_PACKAGE)) {
+      promise.reject("NOT_INSTALLED", "O app antigo não está instalado");
+      return;
+    }
+    activity.runOnUiThread(
+        () -> {
+          try {
+            Intent intent = new Intent(Intent.ACTION_DELETE);
+            intent.setData(Uri.parse("package:" + LEGACY_PACKAGE));
             intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
             KeepAliveService.allowExternalScreen();
             activity.startActivity(intent);

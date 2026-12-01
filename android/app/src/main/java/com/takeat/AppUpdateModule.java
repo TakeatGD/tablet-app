@@ -65,12 +65,15 @@ public class AppUpdateModule extends ReactContextBaseJavaModule {
   private static final ExecutorService EXECUTOR =
       Executors.newSingleThreadExecutor(
           r -> {
-            Thread t = new Thread(r, "TotemAppUpdate");
+            Thread t = new Thread(r, "TakeatAppUpdate");
             t.setDaemon(true);
             return t;
           });
   private static final AtomicBoolean sBusy = new AtomicBoolean(false);
   private static final AtomicReference<Promise> sPendingInstall = new AtomicReference<>();
+  /** Instalação automática (boot/04:00): ninguém confirma nada. Lido pelo
+   *  {@link AppUpdateStatusReceiver} no STATUS_PENDING_USER_ACTION. */
+  static volatile boolean sAutoInstall = false;
   private static volatile ReactApplicationContext sReactContext;
 
   AppUpdateModule(ReactApplicationContext context) {
@@ -153,6 +156,7 @@ public class AppUpdateModule extends ReactContextBaseJavaModule {
   public void getInstallState(Promise promise) {
     Context context = getReactApplicationContext();
     WritableMap map = Arguments.createMap();
+    map.putInt("targetSdk", context.getApplicationInfo().targetSdkVersion);
     map.putBoolean("isDeviceOwner", isDeviceOwner(context));
     map.putBoolean("canRequestPackageInstalls", canRequestPackageInstalls(context));
     map.putDouble("versionCode", installedVersionCode(context));
@@ -160,8 +164,8 @@ public class AppUpdateModule extends ReactContextBaseJavaModule {
     promise.resolve(map);
   }
 
-  /** Bearer do waiter persistido pelo LoggingModule (HELLO/PAY) — o mesmo
-   *  do report e do log remoto. */
+  /** Bearer do restaurante persistido pelo LoggingModule (lido do front) —
+   *  o mesmo do log remoto. */
   @ReactMethod
   public void getAuthToken(Promise promise) {
     promise.resolve(LoggingModule.getAuthTokenFromPrefs(getReactApplicationContext()));
@@ -339,6 +343,18 @@ public class AppUpdateModule extends ReactContextBaseJavaModule {
 
   @ReactMethod
   public void install(String path, Promise promise) {
+    install(path, false, promise);
+  }
+
+  /** {@code auto}: nunca abre tela do Android. Sem "instalar desta fonte"
+   *  recusa com UNKNOWN_SOURCES_REQUIRED; se o Android pedir confirmação, a
+   *  sessão é abandonada e a recusa é USER_ACTION_REQUIRED. */
+  @ReactMethod
+  public void installAuto(String path, Promise promise) {
+    install(path, true, promise);
+  }
+
+  private void install(String path, boolean auto, Promise promise) {
     Context context = getReactApplicationContext();
     File apk = new File(path);
     try {
@@ -352,10 +368,16 @@ public class AppUpdateModule extends ReactContextBaseJavaModule {
       return;
     }
     if (!isDeviceOwner(context) && !canRequestPackageInstalls(context)) {
+      if (auto) {
+        promise.reject(
+            "UNKNOWN_SOURCES_REQUIRED",
+            "\"instalar apps desta fonte\" desligado para o app");
+        return;
+      }
       openUnknownSourcesSettings(context);
       promise.reject(
           "UNKNOWN_SOURCES_REQUIRED",
-          "Permita \"instalar apps desta fonte\" para o totem na tela que abriu e toque de novo");
+          "Permita \"instalar apps desta fonte\" para o app na tela que abriu e toque de novo");
       return;
     }
     if (!sBusy.compareAndSet(false, true)) {
@@ -365,6 +387,7 @@ public class AppUpdateModule extends ReactContextBaseJavaModule {
     EXECUTOR.execute(
         () -> {
           try {
+            sAutoInstall = auto;
             commitSession(context, apk, promise);
           } catch (Exception e) {
             Log.w(TAG, "install falhou", e);
@@ -399,6 +422,13 @@ public class AppUpdateModule extends ReactContextBaseJavaModule {
         new PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL);
     params.setAppPackageName(context.getPackageName());
     params.setSize(apk.length());
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+      // Self-update sem confirmação (Android 12+): exige a permissão
+      // UPDATE_PACKAGES_WITHOUT_USER_ACTION, "instalar desta fonte" e o
+      // targetSdk mínimo do APK novo para a versão do Android do aparelho.
+      params.setRequireUserAction(
+          PackageInstaller.SessionParams.USER_ACTION_NOT_REQUIRED);
+    }
     int sessionId = installer.createSession(params);
     PackageInstaller.Session session = installer.openSession(sessionId);
     try {

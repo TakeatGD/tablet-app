@@ -41,11 +41,9 @@ android {
     namespace "com.takeat"
 
     // Override global da URL do WebView: ./gradlew ... -PtotemUrl=http://localhost:5173
-    // ou env TOTEM_URL. Sem override, cada flavor usa seu default (dev=staging,
-    // prod=produção). Em runtime a tela oculta ainda pode trocar por
-    // staging/local/custom (urlPreset) — ver docs/dev-setup.md §"As 3 vias".
-    // ⚠️ O default do dev aponta pra um domínio que AINDA NÃO EXISTE (staging
-    // por provisionar); no dia a dia use -PtotemUrl ou o preset `local`.
+    // ou env TOTEM_URL. Sem override, cada flavor usa seu default (dev = Vite
+    // local por adb reverse, prod = deploy Amplify da main do repo tablet). Em
+    // runtime a tela oculta ainda pode trocar por local/custom (urlPreset).
     def totemUrlOverride = project.hasProperty('totemUrl')
             ? project.property('totemUrl')
             : System.getenv('TOTEM_URL')
@@ -62,7 +60,7 @@ android {
             : '0.1.0'
 
     defaultConfig {
-        applicationId "com.takeat.totem"
+        applicationId "com.takeat.tablet"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
         versionCode resolvedVersionCode
@@ -75,19 +73,19 @@ android {
             dimension "env"
             applicationIdSuffix ".dev"
             versionNameSuffix "-dev"
-            resValue "string", "app_name", "Totem Takeat DEV"
+            resValue "string", "app_name", "Tablet Takeat DEV"
             buildConfigField "String", "TOTEM_URL",
-                    totemUrlFor('https://totemstaging.takeat.app')
+                    totemUrlFor('http://localhost:5173')
         }
         prod {
             dimension "env"
-            resValue "string", "app_name", "Totem Takeat"
+            resValue "string", "app_name", "Takeat Tablet"
             buildConfigField "String", "TOTEM_URL",
-                    totemUrlFor('https://auto.takeat.app')
+                    totemUrlFor('https://main.dhs1151rg8mt8.amplifyapp.com')
         }
     }
 
-    // ABIs do release: ARM (K2/K2 Mini) por padrão. Para validar o release no AVD
+    // ABIs do release: ARM por padrão (toda a frota de tablets). Para validar o release no AVD
     // x86, buildar com -PreleaseAbis=armeabi-v7a,arm64-v8a,x86.
     def releaseAbis = (project.hasProperty('releaseAbis')
             ? project.property('releaseAbis')
@@ -106,16 +104,9 @@ android {
 
     // Assinatura de release lida de keystore.properties (NÃO commitado) ou de
     // env vars no CI; sem isso, cai no debug.keystore (dev). Ver docs/release.md.
-    // ⚠️ O sinal é a CREDENCIAL de assinatura, não a variável de transporte do
-    // CI. Até 28/08 isto olhava `TOTEM_KEYSTORE_BASE64`, que no workflow vive no
-    // `env:` de UM step (o que restaura o .keystore) e — como env de step não
-    // vaza para os outros — nunca chegava ao processo do Gradle. Resultado: o
-    // job de release caía no `debug.keystore` em silêncio, mesmo com os quatro
-    // secrets cadastrados, e o `apksigner verify` dava verde porque um APK
-    // debug-signed é validamente assinado. Ver plan-g1 §12 (T-01).
     def keystorePropsFile = rootProject.file("keystore.properties")
     def hasReleaseKeystore = keystorePropsFile.exists() ||
-            System.getenv("TOTEM_KEYSTORE_PASSWORD") != null
+            System.getenv("TABLET_KEYSTORE_PASSWORD") != null
     def keystoreProps = new Properties()
     if (keystorePropsFile.exists()) {
         keystoreProps.load(new FileInputStream(keystorePropsFile))
@@ -131,34 +122,23 @@ android {
         release {
             if (hasReleaseKeystore) {
                 def storePath = keystoreProps.getProperty("storeFile") ?:
-                        System.getenv("TOTEM_KEYSTORE_PATH") ?: "totem.keystore"
+                        System.getenv("TABLET_KEYSTORE_PATH") ?: "tablet.keystore"
                 storeFile file(storePath)
                 storePassword keystoreProps.getProperty("storePassword") ?:
-                        System.getenv("TOTEM_KEYSTORE_PASSWORD")
+                        System.getenv("TABLET_KEYSTORE_PASSWORD")
                 keyAlias keystoreProps.getProperty("keyAlias") ?:
-                        System.getenv("TOTEM_KEY_ALIAS")
+                        System.getenv("TABLET_KEY_ALIAS")
                 keyPassword keystoreProps.getProperty("keyPassword") ?:
-                        System.getenv("TOTEM_KEY_PASSWORD")
+                        System.getenv("TABLET_KEY_PASSWORD")
             }
         }
     }
-    // CliSiTef (task 3.6): os .so de src/main/jniLibs precisam do empacotamento
-    // legado (extraídos no install) — sem isso a lib falha em runtime com -158
-    // (exigência do exemplo oficial da Fiserv); símbolos de debug preservados
-    // no libclisitef.so para os dumps de trace da homologação.
-    packagingOptions {
-        jniLibs {
-            keepDebugSymbols += ['**/libclisitef.so']
-            useLegacyPackaging = true
-        }
-    }
-
     buildTypes {
         debug {
             signingConfig signingConfigs.debug
         }
         release {
-            // Keystore próprio do totem quando existir (CI/keystore.properties);
+            // Keystore próprio do tablet quando existir (CI/keystore.properties);
             // senão debug.keystore para não travar builds locais.
             // Quem distribui passa `-PrequireReleaseKeystore`: aí a ausência é
             // ERRO, não fallback. Um APK de loja assinado com o debug.keystore
@@ -169,21 +149,16 @@ android {
             if (!hasReleaseKeystore && project.hasProperty('requireReleaseKeystore')) {
                 throw new GradleException(
                         'release exige keystore proprio: defina keystore.properties ou ' +
-                        'TOTEM_KEYSTORE_PASSWORD/TOTEM_KEY_ALIAS/TOTEM_KEY_PASSWORD ' +
+                        'TABLET_KEYSTORE_PASSWORD/TABLET_KEY_ALIAS/TABLET_KEY_PASSWORD ' +
                         '(docs/release.md)')
             }
             signingConfig hasReleaseKeystore
                     ? signingConfigs.release
                     : signingConfigs.debug
-            // O `splits.abi.include` filtra os APKs POR ABI, mas não filtra o
-            // universal: até 28/08 o universal levava as 4 ABIs (37 MB contra
-            // 12 MB do split arm64), incluindo os binários de PRODUÇÃO da
-            // CliSiTef compilados para x86/x86_64 — arquiteturas que nenhum
-            // device de campo usa e que não foram homologadas.
-            // ⚠️ Vai aqui no buildType, NÃO no flavor `prod`: o flavor cobre
-            // também o `prodDebug`, e as ABIs x86 existem para os AVDs (AVD-K2
-            // é android-25 x86 e AVD-36 é x86_64 — docs/dev-setup.md). O escape
-            // hatch continua sendo o mesmo `-PreleaseAbis=...,x86`.
+            // O `splits.abi.include` não filtra o universal: sem isto ele leva as
+            // 4 ABIs. Fica no buildType, não no flavor, para o `prodDebug` ainda
+            // rodar no AVD x86_64. Para validar o release no AVD:
+            // -PreleaseAbis=armeabi-v7a,arm64-v8a,x86_64.
             ndk {
                 abiFilters.clear()
                 abiFilters.addAll(releaseAbis as List)
@@ -223,33 +198,8 @@ dependencies {
     // The version of react-native is set by the React Native Gradle Plugin
     implementation("com.facebook.react:react-android")
 
-    // CliSiTef embarcada (task 3.6) — jar da Fiserv; .so em src/main/jniLibs.
-    implementation files('libs/clisitef-android.jar')
-
-    // SDK E1 da Elgin (TP.3) — impressora embutida do MK15 (ImplementacaoMK,
-    // selecionada pelo próprio SDK quando Build.MODEL == 'rk3568_r').
-    // ⚠️ CONVIVÊNCIA COM O K2: este AAR é inerte fora do MK15, mas só porque
-    // duas coisas o mantêm assim — não mexer sem reler:
-    //   1. As contribuições de manifest dele (provider de startup do bridge
-    //      de PAGAMENTO + 8 permissões) são removidas no nosso
-    //      AndroidManifest com tools:node="remove". Sem isso, código de
-    //      inicialização da Elgin rodaria no boot do K2.
-    //   2. Nenhuma classe com.elgin.* é referenciada fora do corpo dos
-    //      métodos do ElginPrinterModule — o ART só carrega classe no
-    //      primeiro uso, então num K2 (driver sunmi-k2) elas nunca entram
-    //      no processo.
-    // Os 3 AARs são o conjunto mínimo da integração oficial; os outros 3 do
-    // pacote (satelgin, scanner, minipdvm8) ficaram de fora de propósito.
-    implementation files('libs/e1-V02.34.04-release.aar')
-    implementation files('libs/cloudpossdk-s-1.0.2.aar')
-    implementation files('libs/InterfaceAutomacao-v2.0.0.12.aar')
-
     implementation("androidx.swiperefreshlayout:swiperefreshlayout:1.0.0")
 
-    // (Flipper removido em 22/07 — debugger de árvore RN não serve num app
-    // que é uma WebView em tela cheia; debug real = CDP no WebView (só em
-    // AVD/desktop — no K2 real, Chromium 62, o devtools não sobe) +
-    // fileLogger. Era zero no release.)
     if (hermesEnabled.toBoolean()) {
         implementation("com.facebook.react:hermes-android")
     } else {

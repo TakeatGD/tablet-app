@@ -196,54 +196,19 @@ public class LoggingModuleTest {
     }
   }
 
-  @Rule public TemporaryFolder tmp = new TemporaryFolder();
-
-  private static void write(File file, String content) throws IOException {
-    file.getParentFile().mkdirs();
-    Files.write(file.toPath(), content.getBytes(StandardCharsets.UTF_8));
-  }
-
-  private static List<File> traceFiles(File root) {
-    List<File> found = new ArrayList<>();
-    LoggingModule.collectTraceFiles(root, 4, found);
-    return found;
+  @Test
+  public void backendUrl_semOverrideVaiParaProducao() {
+    NativeReflect.setStaticField(LoggingModule.class, "sBackendUrl", null);
+    assertEquals("https://backend-gd.takeat.app", LoggingModule.backendUrl());
+    NativeReflect.setStaticField(LoggingModule.class, "sBackendUrl", "  ");
+    assertEquals("https://backend-gd.takeat.app", LoggingModule.backendUrl());
   }
 
   @Test
-  public void zipTraceFiles_levaSoOsDmpComOCaminhoRelativo() throws IOException {
-    File root = tmp.newFolder("data");
-    write(new File(root, "files/CliSiTef.dmp.0"), "zero");
-    write(new File(root, "files/CliSiTef.dmp.1"), "um");
-    write(new File(root, "files/CLSIT"), "config");
-    write(new File(root, "shared_prefs/TakeAtApp.xml"), "<map/>");
-    ByteArrayOutputStream out = new ByteArrayOutputStream();
-
-    List<String> zipped = LoggingModule.zipTraceFiles(root, traceFiles(root), out);
-
-    Map<String, String> entries = new HashMap<>();
-    try (ZipInputStream zip = new ZipInputStream(new ByteArrayInputStream(out.toByteArray()))) {
-      ZipEntry entry;
-      while ((entry = zip.getNextEntry()) != null) {
-        ByteArrayOutputStream body = new ByteArrayOutputStream();
-        byte[] buffer = new byte[1024];
-        int read;
-        while ((read = zip.read(buffer)) != -1) {
-          body.write(buffer, 0, read);
-        }
-        entries.put(entry.getName(), new String(body.toByteArray(), StandardCharsets.UTF_8));
-      }
-    }
-    Collections.sort(zipped);
-    assertEquals(Arrays.asList("files/CliSiTef.dmp.0", "files/CliSiTef.dmp.1"), zipped);
-    assertEquals(2, entries.size());
-    assertEquals("um", entries.get("files/CliSiTef.dmp.1"));
-  }
-
-  @Test
-  public void collectTraceFiles_semTraceDevolveVazio() throws IOException {
-    File root = tmp.newFolder("vazio");
-    write(new File(root, "files/CLSIT"), "config");
-
-    assertTrue(traceFiles(root).isEmpty());
+  public void backendUrl_overrideSemBarraFinal() {
+    NativeReflect.setStaticField(
+        LoggingModule.class, "sBackendUrl", "http://localhost:3333/ ");
+    assertEquals("http://localhost:3333", LoggingModule.backendUrl());
+    NativeReflect.setStaticField(LoggingModule.class, "sBackendUrl", null);
   }
 }

@@ -4,7 +4,7 @@
 // de "Logs completos". Escrita nunca lança: falha de log não pode derrubar
 // o totem.
 import RNFS from 'react-native-fs';
-import { base64ToBytes } from '../printing/render/base64';
+import { base64ToBytes } from './base64';
 import { decodeUtf8, utf8ByteLength } from './utf8';
 
 const LOG_DIR = `${RNFS.DocumentDirectoryPath}/logs`;

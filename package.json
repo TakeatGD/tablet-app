@@ -1,6 +1,6 @@
 {
-  "name": "totem-android",
-  "version": "0.1.0",
+  "name": "tablet-app",
+  "version": "2.0.0",
   "private": true,
   "scripts": {
     "android": "react-native run-android",
@@ -17,8 +17,6 @@
     "react": "18.2.0",
     "react-native": "0.71.8",
     "react-native-fs": "^2.20.0",
-    "react-native-tcp-socket": "^6.4.1",
-    "react-native-view-shot": "^3.7.0",
     "react-native-webview": "13.6.4"
   },
   "devDependencies": {
@@ -59,13 +57,17 @@
     ],
     "testPathIgnorePatterns": [
       "/node_modules/",
-      "__tests__/fixtures/"
+      "__tests__/fixtures/",
+      "<rootDir>/staging/"
     ],
     "moduleNameMapper": {
       "@react-native-async-storage/async-storage": "<rootDir>/node_modules/@react-native-async-storage/async-storage/jest/async-storage-mock.js"
     },
     "transformIgnorePatterns": [
       "node_modules/(?!((jest-)?react-native|@react-native(-community)?|@react-native-async-storage)/)"
+    ],
+    "modulePathIgnorePatterns": [
+      "<rootDir>/staging/"
     ]
   }
 }

@@ -3,11 +3,10 @@
 // corrompido cai no catch e devolve os defaults, não quebra). Arquivo novo p/
 // não editar a suíte existente.
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { EMULATOR_PROFILE } from '../../device/profiles';
 import { makeAppConfig } from '../../test-utils/makeAppConfig';
 import { getDefaultConfig, loadConfig, saveConfig } from '../AppConfig';
 
-const STORAGE_KEY = '@totem:config';
+const STORAGE_KEY = '@tablet:config';
 
 beforeEach(async () => {
     jest.restoreAllMocks();
@@ -16,7 +15,7 @@ beforeEach(async () => {
 
 describe('saveConfig', () => {
     it('grava a config serializada no AsyncStorage', async () => {
-        const cfg = makeAppConfig({ tefDriver: 'fiserv-sitef' });
+        const cfg = makeAppConfig({ backendUrl: 'http://localhost:3333' });
         await saveConfig(cfg);
 
         const raw = await AsyncStorage.getItem(STORAGE_KEY);
@@ -37,7 +36,7 @@ describe('saveConfig', () => {
 describe('loadConfig — JSON corrompido', () => {
     it('cai no catch e devolve os defaults (não quebra o boot)', async () => {
         await AsyncStorage.setItem(STORAGE_KEY, '{lixo');
-        const cfg = await loadConfig(EMULATOR_PROFILE);
-        expect(cfg).toEqual(getDefaultConfig(EMULATOR_PROFILE));
+        const cfg = await loadConfig();
+        expect(cfg).toEqual(getDefaultConfig());
     });
 });

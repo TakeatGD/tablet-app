@@ -97,9 +97,6 @@ public class KeepAliveServiceTest {
 
   @Test
   public void foraDeForeground_relancaMainActivity_semPrecisarDaMain() {
-    // Pré-condição (estático pode vazar de outra classe de teste no mesmo
-    // sandbox): sem transação TEF o relaunch tem que sair.
-    assertFalse(FiservSitefModule.isTransactionActive());
     MainActivity.isResumed = false;
     KeepAliveService service = create();
 
@@ -116,7 +113,6 @@ public class KeepAliveServiceTest {
   @Test
   public void mainPresa_reiniciaOProcessoViaLibStuckRestart()
       throws Exception {
-    assertFalse(FiservSitefModule.isTransactionActive());
     // Activity em primeiro plano (sem relaunch de foreground no meio) e
     // main "presa": o main looper pausado do Robolectric nunca roda os
     // acks dos probes.
@@ -148,7 +144,6 @@ public class KeepAliveServiceTest {
 
   @Test
   public void mainViva_probesAckados_naoReinicia() {
-    assertFalse(FiservSitefModule.isTransactionActive());
     MainActivity.isResumed = true;
     KeepAliveService service = create();
 

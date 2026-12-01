@@ -19,10 +19,10 @@ const {
 } = require('../publish');
 
 const BADGING_RC16 = [
-    "package: name='com.takeat.totem' versionCode='16999' versionName='0.1.0-rc16' platformBuildVersionName='13' platformBuildVersionCode='33' compileSdkVersion='33' compileSdkVersionCodename='13'",
+    "package: name='com.takeat.tablet' versionCode='16999' versionName='0.1.0-rc16' platformBuildVersionName='13' platformBuildVersionCode='33' compileSdkVersion='33' compileSdkVersionCodename='13'",
     "sdkVersion:'22'",
     "targetSdkVersion:'33'",
-    "application-label:'Totem Takeat'",
+    "application-label:'Takeat Tablet'",
     "native-code: 'arm64-v8a' 'armeabi-v7a'",
     '',
 ].join('\n');
@@ -32,7 +32,7 @@ const CERTS_RELEASE = [
     'Verified using v1 scheme (JAR signing): true',
     'Verified using v2 scheme (APK Signature Scheme v2): true',
     'Number of signers: 1',
-    'Signer #1 certificate DN: CN=Takeat Totem, O=TAKEAT TECNOLOGIA LTDA, C=BR',
+    'Signer #1 certificate DN: CN=Takeat Tablet, O=TAKEAT TECNOLOGIA LTDA, C=BR',
     'Signer #1 certificate SHA-256 digest: 204f32e7d2e7f68ae1923b9657d0fb283df0015d58340c30703031e1704d75ac',
     'Signer #1 certificate SHA-1 digest: 3a575334fa2301836ae3bce915051af5893b2118',
     '',
@@ -42,8 +42,8 @@ const CERT_SHA =
     '204f32e7d2e7f68ae1923b9657d0fb283df0015d58340c30703031e1704d75ac';
 
 const KEYTOOL = [
-    'Alias name: totem',
-    'Owner: CN=Takeat Totem, O=TAKEAT TECNOLOGIA LTDA, C=BR',
+    'Alias name: tablet',
+    'Owner: CN=Takeat Tablet, O=TAKEAT TECNOLOGIA LTDA, C=BR',
     'Certificate fingerprints:',
     '\t SHA1: 3A:57:53:34:FA:23:01:83:6A:E3:BC:E9:15:05:1A:F5:89:3B:21:18',
     '\t SHA256: 20:4F:32:E7:D2:E7:F6:8A:E1:92:3B:96:57:D0:FB:28:3D:F0:01:5D:58:34:0C:30:70:30:31:E1:70:4D:75:AC',
@@ -59,7 +59,7 @@ const okInput = () => ({
 describe('parseBadging', () => {
     it('lê pacote, versão, SDKs e ABIs do aapt2 dump badging', () => {
         expect(parseBadging(BADGING_RC16)).toEqual({
-            packageName: 'com.takeat.totem',
+            packageName: 'com.takeat.tablet',
             versionCode: 16999,
             versionName: '0.1.0-rc16',
             minSdk: 22,
@@ -87,7 +87,7 @@ describe('parseCerts / fingerprints', () => {
             verifies: true,
             signers: [
                 {
-                    dn: 'CN=Takeat Totem, O=TAKEAT TECNOLOGIA LTDA, C=BR',
+                    dn: 'CN=Takeat Tablet, O=TAKEAT TECNOLOGIA LTDA, C=BR',
                     sha256: CERT_SHA,
                 },
             ],
@@ -108,15 +108,15 @@ describe('parseCerts / fingerprints', () => {
 });
 
 describe('validateApk', () => {
-    it('aceita o universal rc16 assinado com o certificado do totem', () => {
+    it('aceita o universal rc16 assinado com o certificado do tablet', () => {
         expect(validateApk(okInput())).toEqual([]);
     });
 
     it('recusa o flavor dev', () => {
         const input = okInput();
-        input.badging.packageName = 'com.takeat.totem.dev';
+        input.badging.packageName = 'com.takeat.tablet.dev';
         expect(validateApk(input).join('\n')).toMatch(
-            /com\.takeat\.totem\.dev/
+            /com\.takeat\.tablet\.dev/
         );
     });
 
@@ -148,7 +148,7 @@ describe('validateApk', () => {
         const debug = okInput();
         debug.certs = parseCerts(
             CERTS_RELEASE.replace(
-                'CN=Takeat Totem, O=TAKEAT TECNOLOGIA LTDA, C=BR',
+                'CN=Takeat Tablet, O=TAKEAT TECNOLOGIA LTDA, C=BR',
                 'CN=Android Debug, O=Android, C=US'
             ).replace(CERT_SHA, 'f'.repeat(64))
         );
@@ -160,7 +160,7 @@ describe('validateApk', () => {
     it('recusa publicar sem saber o certificado esperado', () => {
         const input = okInput();
         input.expectedSha256 = null;
-        expect(validateApk(input).join('\n')).toMatch(/TOTEM_KEYSTORE_SHA256/);
+        expect(validateApk(input).join('\n')).toMatch(/TABLET_KEYSTORE_SHA256/);
     });
 
     it('recusa APK que o apksigner não verificou ou com mais de um signatário', () => {
@@ -259,20 +259,20 @@ describe('SDK e build-tools', () => {
 });
 
 describe('keystoreFingerprint', () => {
-    it('recusa TOTEM_KEYSTORE_SHA256 que não é um SHA-256', () => {
+    it('recusa TABLET_KEYSTORE_SHA256 que não é um SHA-256', () => {
         expect(() =>
             keystoreFingerprint('/nao/existe', {
-                TOTEM_KEYSTORE_SHA256:
+                TABLET_KEYSTORE_SHA256:
                     '3A:57:53:34:FA:23:01:83:6A:E3:BC:E9:15:05:1A:F5:89:3B:21:18',
             })
-        ).toThrow(/TOTEM_KEYSTORE_SHA256 inválida/);
+        ).toThrow(/TABLET_KEYSTORE_SHA256 inválida/);
         expect(
             keystoreFingerprint('/nao/existe', {
-                TOTEM_KEYSTORE_SHA256: CERT_SHA,
+                TABLET_KEYSTORE_SHA256: CERT_SHA,
             })
         ).toEqual({
             sha256: CERT_SHA,
-            source: 'TOTEM_KEYSTORE_SHA256',
+            source: 'TABLET_KEYSTORE_SHA256',
         });
         expect(keystoreFingerprint('/nao/existe', {})).toEqual({
             sha256: null,
@@ -320,7 +320,7 @@ describe('appendLeiame', () => {
         appendLeiame('## a\n', file);
         appendLeiame('## b\n', file);
         const text = fs.readFileSync(file, 'utf8');
-        expect(text.startsWith('# Releases publicadas do totem')).toBe(true);
+        expect(text.startsWith('# Releases publicadas do tablet')).toBe(true);
         expect(text.match(/^# Releases/gm)).toHaveLength(1);
         expect(text).toContain('## a');
         expect(text).toContain('## b');

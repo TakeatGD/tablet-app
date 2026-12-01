@@ -20,9 +20,9 @@ import android.content.Context;
  * técnico continuaria levando restart de processo no meio da manutenção, e
  * teria que adivinhar qual dos três disparou.
  *
- * <p><b>Nasce DESLIGADO (21/09);</b> quem liga é o operador, pela tela
- * oculta. O auto-restart do rc −12 NÃO depende disto: quem dispara é o
- * {@code FiservSitefModule}, direto no {@link LibStuckRestart}.
+ * <p><b>No tablet nasce LIGADO</b> (ESTR-1096, 01/12/2026): o kiosk
+ * simulado depende dele para trazer a tela de volta. Quem desliga é o
+ * operador, pela tela oculta.
  */
 final class WatchdogSuspension {
 
@@ -33,7 +33,7 @@ final class WatchdogSuspension {
 
     /** Estado de quem nunca tocou no interruptor — inclusive a frota já em
      *  campo, que atualiza sem a chave gravada. */
-    private static final boolean DEFAULT_SUSPENDED = true;
+    private static final boolean DEFAULT_SUSPENDED = false;
 
     private WatchdogSuspension() {}
 

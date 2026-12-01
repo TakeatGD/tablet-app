@@ -74,6 +74,7 @@ public class MainApplication extends Application implements ReactApplication {
     // Antes do sendPendingCrashReport, o primeiro emissor do processo: semeado
     // depois, o crash report do boot anterior sairia sem terminal.
     LoggingModule.seedTerminalIdFromPrefs(this);
+    LoggingModule.seedBackendUrlFromPrefs(this);
     NativeCrashHandler.sendPendingCrashReport(this);
     Thread.setDefaultUncaughtExceptionHandler(new NativeCrashHandler(this));
   }

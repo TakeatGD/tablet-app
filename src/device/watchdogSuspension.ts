@@ -28,9 +28,8 @@ export const resumeWatchdog = async (): Promise<WatchdogSuspensionStatus> =>
 
 /**
  * Estado atual. Degrada para "armado" em qualquer falha — inclusive num APK
- * antigo que não tem os métodos, e nesse APK o watchdog está mesmo armado
- * (o default "nasce desligado" é de 21/09, posterior). Ninguém é levado a
- * achar que o totem está desprotegido quando não está.
+ * antigo que não tem os métodos. No tablet o watchdog nasce armado.
+ * Ninguém é levado a achar que o app está desprotegido quando não está.
  */
 export const getWatchdogSuspension =
     async (): Promise<WatchdogSuspensionStatus> => {

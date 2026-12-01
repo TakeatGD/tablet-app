@@ -1,5 +1,5 @@
 // ABOUTME: Serviço de atualização do APK — consulta ao backend (Bearer,
-// contrato da resposta), gates (TEF/fila/watchdog sem DO), etapas do log
+// contrato da resposta), gate do watchdog sem DO, modo automático, etapas do log
 // remoto (check/download/verify/install), alvo guardado antes de instalar e
 // o app_update_installed do boot seguinte.
 import AsyncStorage from '@react-native-async-storage/async-storage';
@@ -12,12 +12,8 @@ jest.mock('../../utils/remoteLog', () => ({
     ...jest.requireActual('../../utils/remoteLog'),
     sendRemoteAlert: jest.fn(),
 }));
-jest.mock('../../tef/tefService', () => ({
-    getReportBaseUrl: jest.fn(() => 'https://api.test'),
-    isTefBusy: jest.fn(() => false),
-}));
-jest.mock('../../printing/printerService', () => ({
-    printQueue: { size: 0 },
+jest.mock('../../utils/backend', () => ({
+    getBackendUrl: jest.fn(() => 'https://api.test'),
 }));
 jest.mock('../../device/kioskSuspension', () => ({
     getKioskState: jest.fn(() =>
@@ -34,8 +30,6 @@ jest.mock('../../device/watchdogSuspension', () => ({
 
 import { getKioskState } from '../../device/kioskSuspension';
 import { getWatchdogSuspension } from '../../device/watchdogSuspension';
-import { printQueue } from '../../printing/printerService';
-import { isTefBusy } from '../../tef/tefService';
 import { sendRemoteAlert } from '../../utils/remoteLog';
 import {
     checkForUpdate,
@@ -50,7 +44,6 @@ import {
 
 const getMock = axios.get as jest.Mock;
 const alertMock = sendRemoteAlert as jest.Mock;
-const queue = printQueue as { size: number };
 
 const SHA = 'a'.repeat(64);
 const RELEASE = {
@@ -64,7 +57,8 @@ const RELEASE = {
 const AVAILABLE: UpdateCheck = {
     available: true,
     latest: RELEASE,
-    downloadUrl: 'https://s3.test/totem-app/apk/x.apk?X-Amz-Signature=deadbeef',
+    downloadUrl:
+        'https://s3.test/tablet-app/apk/x.apk?X-Amz-Signature=deadbeef',
 };
 
 const nativeMock = () => ({
@@ -76,6 +70,7 @@ const nativeMock = () => ({
         Promise.resolve({ path: '/data/files/updates/16999.apk', size: 1 })
     ),
     install: jest.fn(() => Promise.resolve({ status: 'pending_user_action' })),
+    installAuto: jest.fn(() => Promise.resolve({ status: 'success' })),
 });
 
 let native: ReturnType<typeof nativeMock>;
@@ -87,8 +82,6 @@ beforeEach(async () => {
     jest.clearAllMocks();
     native = nativeMock();
     NativeModules.AppUpdateModule = native;
-    queue.size = 0;
-    (isTefBusy as jest.Mock).mockReturnValue(false);
     await AsyncStorage.clear();
 });
 
@@ -104,7 +97,7 @@ describe('checkForUpdate', () => {
         });
         const check = await checkForUpdate();
         expect(getMock).toHaveBeenCalledWith(
-            'https://api.test/waiter/totem/android/update?versionCode=15999',
+            'https://api.test/restaurants/tablet/android/update?versionCode=15999',
             expect.objectContaining({
                 headers: { Authorization: 'Bearer tok-123' },
             })
@@ -166,18 +159,6 @@ describe('checkForUpdate', () => {
 });
 
 describe('getUpdateBlockReason', () => {
-    it('TEF vivo bloqueia', async () => {
-        (isTefBusy as jest.Mock).mockReturnValue(true);
-        await expect(getUpdateBlockReason()).resolves.toMatch(/TEF/);
-    });
-
-    it('fila de impressão não vazia bloqueia', async () => {
-        queue.size = 2;
-        await expect(getUpdateBlockReason()).resolves.toMatch(
-            /Fila de impressão com 2/
-        );
-    });
-
     it('sem Device Owner e com watchdog ativo bloqueia', async () => {
         (getKioskState as jest.Mock).mockResolvedValueOnce({
             isDeviceOwner: false,
@@ -227,12 +208,63 @@ describe('downloadAndInstall', () => {
     });
 
     it('bloqueado não baixa nem relata falha', async () => {
-        queue.size = 1;
+        (getKioskState as jest.Mock).mockResolvedValueOnce({
+            isDeviceOwner: false,
+            inLockTask: false,
+            suspended: false,
+        });
+        (getWatchdogSuspension as jest.Mock).mockResolvedValueOnce({
+            suspended: false,
+        });
         await expect(downloadAndInstall(AVAILABLE)).rejects.toMatchObject({
             code: 'BLOCKED',
         });
         expect(native.download).not.toHaveBeenCalled();
         expect(alertMock).not.toHaveBeenCalled();
+    });
+
+    it('auto: instala pelo installAuto sem passar pelo bloqueio do watchdog', async () => {
+        (getKioskState as jest.Mock).mockResolvedValue({
+            isDeviceOwner: false,
+            inLockTask: false,
+            suspended: false,
+        });
+        (getWatchdogSuspension as jest.Mock).mockResolvedValue({
+            suspended: false,
+        });
+        await expect(
+            downloadAndInstall(AVAILABLE, { auto: true })
+        ).resolves.toBe('success');
+        expect(native.installAuto).toHaveBeenCalledWith(
+            '/data/files/updates/16999.apk'
+        );
+        expect(native.install).not.toHaveBeenCalled();
+        (getKioskState as jest.Mock).mockResolvedValue({
+            isDeviceOwner: true,
+            inLockTask: true,
+            suspended: false,
+        });
+        (getWatchdogSuspension as jest.Mock).mockResolvedValue({
+            suspended: true,
+        });
+    });
+
+    it('auto: Android pedindo confirmação vira USER_ACTION_REQUIRED no log', async () => {
+        native.installAuto.mockRejectedValue(
+            nativeError('USER_ACTION_REQUIRED', 'Android pediu confirmação')
+        );
+        await expect(
+            downloadAndInstall(AVAILABLE, { auto: true })
+        ).rejects.toMatchObject({
+            code: 'USER_ACTION_REQUIRED',
+            stage: 'install',
+        });
+        expect(alertMock).toHaveBeenCalledWith(
+            'app_update_failed',
+            expect.any(String),
+            expect.objectContaining({ code: 'USER_ACTION_REQUIRED' })
+        );
+        expect(await AsyncStorage.getItem(PENDING_UPDATE_KEY)).toBeNull();
     });
 
     it('recusa da conferência é etapa verify, sem URL assinada no log', async () => {

@@ -92,9 +92,9 @@ export const AppUpdateSection = () => {
             });
             safe(setMessage)(
                 outcome === 'pending_user_action'
-                    ? 'Confirme a instalação na tela do Android. O totem ' +
+                    ? 'Confirme a instalação na tela do Android. O app ' +
                           'reabre na versão nova.'
-                    : 'Instalado. O totem vai reiniciar na versão nova.'
+                    : 'Instalado. O app vai reiniciar na versão nova.'
             );
         } catch (e: unknown) {
             safe(setMessage)(`Atualização falhou: ${errMessage(e)}`);
@@ -115,7 +115,7 @@ export const AppUpdateSection = () => {
         const target = check;
         Alert.alert(
             'Baixar e instalar',
-            `Instalar ${target.latest?.versionName}? O totem fecha durante a ` +
+            `Instalar ${target.latest?.versionName}? O app fecha durante a ` +
                 'troca e volta sozinho na versão nova.',
             [
                 { text: 'Cancelar', style: 'cancel' },

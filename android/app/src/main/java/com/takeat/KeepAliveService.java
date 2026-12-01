@@ -240,7 +240,7 @@ public class KeepAliveService extends Service {
 
     @Override
     public boolean isTransactionActive() {
-      return FiservSitefModule.isTransactionActive();
+      return false;
     }
 
     @Override
