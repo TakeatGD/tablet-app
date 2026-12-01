@@ -124,7 +124,8 @@ desligado até alguém religar, inclusive depois de reiniciar.
 | Cliente aperta HOME / recentes / abre outro app | volta em ~1–2 s, com uma capa por cima da tela do Android durante a volta (kiosk simulado) |
 | Diálogo do sistema por cima (permissão, teclado) | não força a volta |
 | Interface travada (main thread ou JS) | reinicia o processo, com teto de 2 reinícios em 30 min |
-| 04:00 | procura versão nova; se houver, instala sem perguntar e volta sozinho; depois recarrega o front |
+| 04:00 às 06:00 | procura versão nova, mesmo com a tela apagada; se houver, instala sem perguntar e volta sozinho |
+| 04:00 | recarrega o front |
 | Ligado depois de ficar desligado de madrugada | faz a consulta das 04:00 que perdeu, logo depois do login carregar |
 | Tela | sempre ligada enquanto o app está na frente |
 
@@ -136,8 +137,9 @@ desligado até alguém religar, inclusive depois de reiniciar.
 - **Force-stop** pelas Configurações do Android mata o app até o próximo boot
   (é regra do Android). Com o kiosk ligado o cliente não chega lá.
 - **Android 8 a 11 sem Device Owner:** a atualização automática não instala
-  (o Android exige confirmação). O evento `app_update_failed` com código
-  `USER_ACTION_REQUIRED` aparece no log; o suporte instala pela tela oculta
+  (o Android exige confirmação) nem baixa o APK. Um evento
+  `app_update_failed` com código `USER_ACTION_REQUIRED` aparece no log por
+  versão publicada; o suporte instala pela tela oculta
   → Atualização do app, com o watchdog desligado.
 - **Auto Blocker religado** (Samsung) ou **"instalar desta fonte" desligado**:
   a atualização automática para com `UNKNOWN_SOURCES_REQUIRED`.

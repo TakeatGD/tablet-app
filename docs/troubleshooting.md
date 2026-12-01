@@ -32,7 +32,7 @@
 | Internet caiu e voltou | ✅ overlay "Sem conexão" + re-tentativas |
 | Crash do app (Java/JS) | ✅ relança em segundos (watchdog ligado) |
 | Interface congelada (main thread ou JS) | ✅ o watchdog reinicia o processo, no máximo 2 vezes em 30 min |
-| Versão nova publicada | ✅ instala às 04:00 (ou no boot seguinte, se o tablet passou a madrugada desligado) |
+| Versão nova publicada | ✅ instala entre 04:00 e 06:00, mesmo com a tela apagada (ou no boot seguinte, se o tablet passou a madrugada desligado) |
 | Reboot do aparelho | ✅ abre sozinho, se "Reabrir sozinho" estiver liberado |
 | **Force-stop** pelas Configurações | ❌ até o próximo boot |
 | **Tela apagada** pelo botão físico | ❌ ligar no botão |
@@ -100,9 +100,13 @@ Atualização do app; ou o user agent no RUM).
 | `UNKNOWN_SOURCES_REQUIRED` | "instalar desta fonte" desligado para o app, ou Auto Blocker ligado (Samsung) | desligar o Auto Blocker; ligar a permissão pela tela oculta → Atualização do app |
 | `USER_ACTION_REQUIRED` | o Android exigiu confirmação: aparelho com Android 11 ou anterior sem Device Owner, ou permissão faltando | instalar pela tela oculta → Atualização do app (desligue o watchdog antes, senão o app cobre a confirmação; religue depois) |
 | `SIGNATURE_MISMATCH` | APK publicado com outro certificado | escalar: a release está errada |
-| `NETWORK` / `HTTP_5xx` | rede ou backend | tenta de novo na próxima janela |
+| `NETWORK` / `HTTP_5xx` | rede ou backend | tenta de novo a cada hora até as 06:00, ou no próximo boot |
 
-O tablet consulta às 04:00 e no boot que perdeu a janela. Para não esperar:
+`USER_ACTION_REQUIRED` e `UNKNOWN_SOURCES_REQUIRED` saem **uma vez por
+versão** e sem download: o log não repete toda madrugada.
+No Datadog, `terminalId` (`android-…`) separa os tablets da mesma loja.
+
+O tablet consulta entre 04:00 e 06:00 e no boot que perdeu a janela. Para não esperar:
 tela oculta → Ações → Atualização do app → **"Verificar atualizações"** e
 **"Baixar e instalar"**.
 

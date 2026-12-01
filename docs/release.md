@@ -104,17 +104,19 @@ Opções: `--apk <path>`, `--backend <url>` ou `TABLET_BACKEND_URL` (staging),
   a ser oferecida; quem já instalou a retirada fica nela (o Android não
   aceita versionCode menor) — para esses, cortar uma versão nova a partir do
   commit bom.
-- O tablet consulta às **04:00** e no **boot que perdeu a janela das
-  04:00** (tablet desligado de madrugada), depois que o login do front
-  carregou. Havendo versão nova: tela "Atualizando o app", download,
+- O tablet consulta na **janela das 04:00 às 06:00** (alarme do sistema,
+  que dispara mesmo com a tela apagada; sem resposta do backend, tenta de
+  novo a cada hora dentro da janela) e no **boot que perdeu a janela**
+  (tablet desligado de madrugada), depois que o login do front carregou. Havendo versão nova: tela "Atualizando o app", download,
   conferência (sha256, pacote, versionCode e certificado igual ao instalado)
   e instalação **sem confirmação** (Device Owner, ou Android 12+ com
   "instalar desta fonte" e targetSdk adequado). O app volta sozinho na
   versão nova.
-- Se o Android pedir confirmação (Android 11 ou anterior sem Device Owner,
-  permissão faltando), a instalação automática é abandonada e registra
-  `app_update_failed` com `USER_ACTION_REQUIRED`; a tela do sistema nunca é
-  aberta sozinha. A instalação manual fica na tela oculta → Ações →
+- Se o aparelho não instala sem confirmação (Android 11 ou anterior sem
+  Device Owner, "instalar desta fonte" desligado, Auto Blocker), o app nem
+  baixa: registra **um** `app_update_failed` por versão, com
+  `USER_ACTION_REQUIRED` ou `UNKNOWN_SOURCES_REQUIRED`; a tela do sistema
+  nunca é aberta sozinha. A instalação manual fica na tela oculta → Ações →
   Atualização do app.
 - Desfecho no log remoto (`/restaurants/tablet/android/log`):
   `app_update_failed` (com `etapa` e `code`) e `app_update_installed`.
