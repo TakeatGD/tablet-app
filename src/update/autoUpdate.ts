@@ -1,18 +1,33 @@
 // ABOUTME: Update automático, sem ninguém no laço — consulta e instala na
-// janela diária das 04:00 e, no boot, só se a última janela foi perdida
+// janela diária das 04:00 (alarme do sistema, que dispara com a tela
+// apagada) e, no boot, só se a última janela não teve resposta do backend
 // (tablet desligado de madrugada). Um restart do watchdog no meio do dia
 // não vira instalação com cliente na mesa.
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import { DeviceEventEmitter, NativeModules } from 'react-native';
 import { errMessage } from '../utils/errors';
 import { logInfo, logWarn } from '../utils/fileLogger';
-import { checkForUpdate, downloadAndInstall, UpdateError } from './appUpdate';
+import {
+    checkForUpdate,
+    describeSilentUpdate,
+    downloadAndInstall,
+    getInstallState,
+    reportSetupBlocked,
+    silentUpdateBlockCode,
+    UpdateError,
+} from './appUpdate';
 
 const TAG = 'update';
 export const LAST_WINDOW_KEY = 'tablet.appUpdate.lastWindow';
+export const SETUP_REPORTED_KEY = 'tablet.appUpdate.setupReported';
 export const DAILY_HOUR = 4;
+/** UpdateWindowAlarm.java: dispara entre 04:00 e 06:00, com a CPU presa
+ *  por wake lock até o JS devolver. */
+export const UPDATE_WINDOW_EVENT = 'AppUpdateWindow';
 
 export type AutoUpdateReason = 'boot' | 'daily';
-export type AutoUpdateResult = 'installing' | 'none' | 'failed' | 'skipped';
+export type AutoUpdateResult =
+    'installing' | 'none' | 'blocked' | 'failed' | 'skipped';
 
 /** Início da janela diária mais recente (04:00 de hoje ou de ontem). */
 export const latestWindowStart = (now: Date): Date => {
@@ -53,9 +68,51 @@ const markWindow = async (now: Date): Promise<void> => {
     }
 };
 
-export const shouldRunOnBoot = async (
-    now: Date = new Date()
-): Promise<boolean> => missedWindow(await readLastWindow(), now);
+export const windowPending = async (now: Date = new Date()): Promise<boolean> =>
+    missedWindow(await readLastWindow(), now);
+
+/** Um `app_update_failed` por versão e motivo — sem isso o aparelho que não
+ *  atualiza sozinho relataria o mesmo preparo pendente toda madrugada. */
+const reportSetupOnce = async (
+    code: string,
+    reason: string,
+    target: number
+): Promise<void> => {
+    const mark = `${code}:${target}`;
+    let last: string | null = null;
+    try {
+        last = await AsyncStorage.getItem(SETUP_REPORTED_KEY);
+    } catch {
+        last = null;
+    }
+    if (last === mark) {
+        logInfo(TAG, `sem instalação automática [${code}], já relatado`);
+        return;
+    }
+    reportSetupBlocked(code, reason, target);
+    try {
+        await AsyncStorage.setItem(SETUP_REPORTED_KEY, mark);
+    } catch {
+        // relata de novo na próxima janela
+    }
+};
+
+/** Alarme das 04:00 → consulta, se a janela ainda não teve resposta. */
+export const subscribeUpdateWindow = (
+    run: () => Promise<unknown>
+): { remove: () => void } =>
+    DeviceEventEmitter.addListener(UPDATE_WINDOW_EVENT, () => {
+        void windowPending()
+            .then((pending) => (pending ? run() : undefined))
+            .catch(() => undefined)
+            .finally(() => {
+                try {
+                    NativeModules.AppUpdateModule?.releaseUpdateWindowWakeLock?.();
+                } catch {
+                    // o wake lock tem timeout próprio
+                }
+            });
+    });
 
 let running = false;
 
@@ -74,10 +131,20 @@ export const runAutoUpdate = async (
     }
     running = true;
     try {
-        await markWindow(now);
         const check = await checkForUpdate();
+        await markWindow(now);
         if (!check.available || !check.latest) {
             return 'none';
+        }
+        const state = await getInstallState();
+        const blocked = state ? silentUpdateBlockCode(state) : null;
+        if (state && blocked) {
+            await reportSetupOnce(
+                blocked,
+                describeSilentUpdate(state).reason,
+                check.latest.versionCode
+            );
+            return 'blocked';
         }
         logInfo(
             TAG,

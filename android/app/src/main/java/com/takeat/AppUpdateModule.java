@@ -471,6 +471,21 @@ public class AppUpdateModule extends ReactContextBaseJavaModule {
     }
   }
 
+  /** Disparo do {@link UpdateWindowAlarm}; false = sem RN vivo para ouvir. */
+  static boolean emitUpdateWindow() {
+    ReactApplicationContext context = sReactContext;
+    if (context == null || !context.hasActiveReactInstance()) {
+      return false;
+    }
+    RnEvents.emit(context, UpdateWindowAlarm.EVENT, Arguments.createMap());
+    return true;
+  }
+
+  @ReactMethod
+  public void releaseUpdateWindowWakeLock() {
+    UpdateWindowAlarm.releaseWakeLock();
+  }
+
   /**
    * Status vindo do {@link AppUpdateStatusReceiver}. O primeiro status
    * resolve a promise do {@link #install}; todos viram evento, porque a

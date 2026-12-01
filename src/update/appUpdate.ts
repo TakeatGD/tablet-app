@@ -85,13 +85,6 @@ const VERIFY_CODES = new Set([
     'SIGNATURE_MISMATCH',
 ]);
 
-/** Recusas que não são defeito: o aparelho ainda não foi preparado para
- *  atualizar sozinho (permissão, Android antigo sem Device Owner). */
-export const SETUP_CODES = new Set([
-    'USER_ACTION_REQUIRED',
-    'UNKNOWN_SOURCES_REQUIRED',
-]);
-
 /** Erro com código estável — o `code` vai pro log remoto. */
 export class UpdateError extends Error {
     constructor(
@@ -337,6 +330,30 @@ export const describeSilentUpdate = (
 export const openInstallSourceSettings = async (): Promise<void> => {
     await native().openInstallSourceSettings?.();
 };
+
+/** Recusa que o Android daria a um update automático neste aparelho — não
+ *  é defeito, é preparo (permissão, Android antigo sem Device Owner). null =
+ *  instala sem confirmação. */
+export const silentUpdateBlockCode = (state: InstallState): string | null => {
+    if (describeSilentUpdate(state).silent) {
+        return null;
+    }
+    if (
+        minTargetSdkForSilentUpdate(state.sdkInt) !== null &&
+        !state.canRequestPackageInstalls
+    ) {
+        return 'UNKNOWN_SOURCES_REQUIRED';
+    }
+    return 'USER_ACTION_REQUIRED';
+};
+
+/** Aparelho que não atualiza sozinho: relata como `app_update_failed` sem
+ *  ter baixado nada. */
+export const reportSetupBlocked = (
+    code: string,
+    reason: string,
+    targetVersionCode: number
+): void => reportFailure('install', code, reason, targetVersionCode);
 
 /** Motivo para NÃO instalar agora pelo botão — null = liberado. */
 export const getUpdateBlockReason = async (): Promise<string | null> => {

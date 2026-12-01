@@ -8,6 +8,7 @@ import android.net.Uri;
 import android.os.Build;
 import android.os.Environment;
 import android.provider.MediaStore;
+import android.provider.Settings;
 import android.util.Log;
 
 import androidx.annotation.NonNull;
@@ -78,12 +79,11 @@ public class LoggingModule extends ReactContextBaseJavaModule {
     // pendente órfão (falha silenciosa).
     static final String PREFS_NAME = "TakeAtApp";
     private static final String PREFS_KEY_AUTH_TOKEN = "auth_token";
-    private static final String PREFS_KEY_TERMINAL_ID = "terminal_id";
     private static final String PREFS_KEY_BACKEND_URL = "backend_url";
     private static final String PREFS_KEY_TRANSPORT_FAILURES = "log_transport_failures";
 
-    // Terminal da tela oculta (sitefTerminal) — identifica o aparelho. Dois
-    // totens da mesma loja já têm terminais distintos por exigência do SiTef.
+    // ANDROID_ID: identifica o tablet no log e separa a cota do rate limit
+    // do backend por aparelho (sem ele, a loja inteira dividiria uma só).
     private static volatile String sTerminalId = null;
 
     // Uma subida de processo: separa "um totem reiniciou 12 vezes" de "12
@@ -167,41 +167,31 @@ public class LoggingModule extends ReactContextBaseJavaModule {
         }
     }
 
-    /** Persistido em prefs pelo mesmo motivo do token: `sendLogStatic` é
-     *  estático e sem Context, e os emissores Java rodam no boot antes de o
-     *  bundle RN carregar. O JS chama quando a config resolve. */
-    @ReactMethod
-    public void setTerminalId(String terminalId) {
-        sTerminalId = terminalId;
-        try {
-            SharedPreferences prefs =
-                getReactApplicationContext()
-                    .getSharedPreferences(
-                        PREFS_NAME,
-                        Context.MODE_PRIVATE
-                    );
-            prefs.edit()
-                .putString(PREFS_KEY_TERMINAL_ID, terminalId)
-                .apply();
-        } catch (Exception e) {
-            Log.e(LOG_TAG, "Failed to persist terminal id", e);
-        }
-    }
-
     /** Semeia os statics no boot, antes do primeiro emissor do processo. */
-    static void seedTerminalIdFromPrefs(Context context) {
+    static void seedStatics(Context context) {
         try {
             SharedPreferences prefs =
                 context.getSharedPreferences(
                     PREFS_NAME,
                     Context.MODE_PRIVATE
                 );
-            sTerminalId = prefs.getString(PREFS_KEY_TERMINAL_ID, null);
+            sTerminalId = deviceTerminalId(context);
             sPrefs = prefs;
             sTransportFailures =
                 prefs.getInt(PREFS_KEY_TRANSPORT_FAILURES, 0);
         } catch (Exception e) {
-            Log.e(LOG_TAG, "Failed to read terminal id", e);
+            Log.e(LOG_TAG, "Failed to seed log statics", e);
+        }
+    }
+
+    static String deviceTerminalId(Context context) {
+        try {
+            String id = Settings.Secure.getString(
+                context.getContentResolver(), Settings.Secure.ANDROID_ID);
+            return id == null || id.isEmpty() ? null : "android-" + id;
+        } catch (Exception e) {
+            Log.e(LOG_TAG, "Failed to read ANDROID_ID", e);
+            return null;
         }
     }
 

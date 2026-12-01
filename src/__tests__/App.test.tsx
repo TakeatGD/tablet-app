@@ -67,9 +67,14 @@ jest.mock('../hooks/useWebViewRecovery', () => ({
 jest.mock('../update/appUpdate', () => ({
     reportPendingUpdateOutcome: jest.fn(() => Promise.resolve()),
 }));
+let mockWindowRun: (() => Promise<unknown>) | null = null;
 jest.mock('../update/autoUpdate', () => ({
     runAutoUpdate: jest.fn(() => Promise.resolve('none')),
-    shouldRunOnBoot: jest.fn(() => Promise.resolve(true)),
+    windowPending: jest.fn(() => Promise.resolve(true)),
+    subscribeUpdateWindow: jest.fn((run: () => Promise<unknown>) => {
+        mockWindowRun = run;
+        return { remove: jest.fn() };
+    }),
 }));
 jest.mock('../utils/backend', () => ({
     ...jest.requireActual('../utils/backend'),
@@ -81,7 +86,7 @@ import { render, screen, fireEvent, act } from '../test-utils/renderHarness';
 import React from 'react';
 import App, { UPDATING_TEXT } from '../App';
 import { makeAppConfig } from '../test-utils/makeAppConfig';
-import { runAutoUpdate, shouldRunOnBoot } from '../update/autoUpdate';
+import { runAutoUpdate, windowPending } from '../update/autoUpdate';
 import {
     READ_TOKEN_SCRIPT,
     rememberAuthToken,
@@ -131,7 +136,7 @@ describe('App (composition root)', () => {
             handleConfigSave: jest.fn(),
         };
         mockRecovery = healthyRecovery();
-        (shouldRunOnBoot as jest.Mock).mockResolvedValue(true);
+        (windowPending as jest.Mock).mockResolvedValue(true);
         (runAutoUpdate as jest.Mock).mockResolvedValue('none');
     });
 
@@ -235,7 +240,7 @@ describe('App (composition root)', () => {
     });
 
     it('janela das 04:00 já cumprida → boot não instala', async () => {
-        (shouldRunOnBoot as jest.Mock).mockResolvedValue(false);
+        (windowPending as jest.Mock).mockResolvedValue(false);
         render(<App />);
         await act(async () => {
             screen.getByTestId('webview').props.onMessage(tokenMessage());
@@ -301,6 +306,18 @@ describe('App (composition root)', () => {
         });
         await flush();
         expect(screen.queryByText(UPDATING_TEXT)).toBeNull();
+    });
+
+    it('alarme das 04:00 → update diário, mesmo sem mensagem do front', async () => {
+        render(<App />);
+        expect(mockWindowRun).not.toBeNull();
+        await act(async () => {
+            await mockWindowRun?.();
+        });
+        expect(runAutoUpdate).toHaveBeenCalledWith(
+            'daily',
+            expect.any(Function)
+        );
     });
 
     it('onShouldStartLoadWithRequest: host ativo e takeat.app permitidos, externo bloqueado', () => {

@@ -31,7 +31,11 @@ import { useMemoryPressure } from './hooks/useMemoryPressure';
 import { useWatchdogHeartbeat } from './hooks/useWatchdogHeartbeat';
 import { useWebViewRecovery } from './hooks/useWebViewRecovery';
 import { reportPendingUpdateOutcome } from './update/appUpdate';
-import { runAutoUpdate, shouldRunOnBoot } from './update/autoUpdate';
+import {
+    runAutoUpdate,
+    subscribeUpdateWindow,
+    windowPending,
+} from './update/autoUpdate';
 import {
     parseFrontToken,
     READ_TOKEN_SCRIPT,
@@ -107,17 +111,17 @@ const App = () => {
         }
     }, []);
 
-    // Janela diária das 04:00: consulta e instala; sem versão nova, segue o
-    // reload diário (deploys do front/limpeza de memória). Recria pela KEY
-    // (recovery.retryNow) — o `reload()` imperativo sobre carga pendente
-    // emite loadEnd fantasma e deixa WebView em branco com o watchdog
-    // desarmado (ver useWebViewRecovery).
+    useEffect(() => {
+        const sub = subscribeUpdateWindow(() => startAutoUpdate('daily'));
+        return () => sub.remove();
+    }, [startAutoUpdate]);
+
+    // Reload diário das 04:00 (deploys do front/limpeza de memória). Recria
+    // pela KEY (recovery.retryNow) — o `reload()` imperativo sobre carga
+    // pendente emite loadEnd fantasma e deixa WebView em branco com o
+    // watchdog desarmado (ver useWebViewRecovery).
     useDailyReload(
-        useCallback(() => {
-            void startAutoUpdate('daily').then(() =>
-                recoveryRef.current.retryNow()
-            );
-        }, [startAutoUpdate]),
+        useCallback(() => recoveryRef.current.retryNow(), []),
         useCallback(() => true, [])
     );
 
@@ -157,7 +161,7 @@ const App = () => {
                 return;
             }
             bootUpdateDoneRef.current = true;
-            void shouldRunOnBoot().then((run) => {
+            void windowPending().then((run) => {
                 if (run) {
                     void startAutoUpdate('boot');
                 }
