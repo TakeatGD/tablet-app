@@ -1,0 +1,413 @@
+package com.takeat;
+
+import android.content.ContentResolver;
+import android.content.ContentValues;
+import android.content.Context;
+import android.content.SharedPreferences;
+import android.net.Uri;
+import android.os.Build;
+import android.os.Environment;
+import android.provider.MediaStore;
+import android.provider.Settings;
+import android.util.Log;
+
+import androidx.annotation.NonNull;
+
+import com.facebook.react.bridge.Arguments;
+import com.facebook.react.bridge.Promise;
+import com.facebook.react.bridge.ReactApplicationContext;
+import com.facebook.react.bridge.ReactContextBaseJavaModule;
+import com.facebook.react.bridge.ReactMethod;
+import com.facebook.react.bridge.ReadableMap;
+import com.facebook.react.bridge.WritableArray;
+import com.facebook.react.bridge.WritableMap;
+
+import org.json.JSONException;
+import org.json.JSONObject;
+
+import java.io.File;
+import java.io.FileInputStream;
+import java.io.FileOutputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.net.HttpURLConnection;
+import java.net.URL;
+import java.text.SimpleDateFormat;
+import java.util.ArrayList;
+import java.util.Date;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.UUID;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipOutputStream;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.RejectedExecutionException;
+
+public class LoggingModule extends ReactContextBaseJavaModule {
+
+    // volatile: escrito na thread JS (@ReactMethod) e no boot
+    // (NativeCrashHandler), lido no worker de envio — sem barreira não há
+    // happens-before. Token NUNCA público: escrita só pelo setter.
+    private static volatile String sAuthToken = null;
+    private static final String BASE_URL = "https://backend-gd.takeat.app";
+    // Backend da tela oculta (vazio = BASE_URL). O token vem do front, então
+    // o log tem que ir para o MESMO backend que o front usa: um front de
+    // bancada com token local mandando log para produção dá 401 mudo.
+    private static volatile String sBackendUrl = null;
+    // Worker ÚNICO do transporte (15.7/0804): thread nova POR log virava
+    // dezenas de threads numa rajada (ex.: fila indo pra dead-letter);
+    // serial preserva a ordem dos logs e limita o custo. Daemon: nunca
+    // segura o processo.
+    private static final ExecutorService LOG_EXECUTOR =
+            Executors.newSingleThreadExecutor(r -> {
+                Thread t = new Thread(r, "TakeatRemoteLog");
+                t.setDaemon(true);
+                return t;
+            });
+    // Fonte: BuildConfig, a mesma do TotemConfigModule — no pos-app vinham
+    // de setters que o JS nunca chamava, e todo log chegava ao backend com
+    // appVersion/integrationName null.
+    private static final String APP_VERSION = BuildConfig.VERSION_NAME;
+    private static final String INTEGRATION_NAME = "tablet";
+    private static final String LOG_TAG = "LoggingModule";
+    // Package-private: o NativeCrashHandler grava/lê o crash report no
+    // MESMO prefs — renomear aqui sem o outro lado tornaria o report
+    // pendente órfão (falha silenciosa).
+    static final String PREFS_NAME = "TakeAtApp";
+    private static final String PREFS_KEY_AUTH_TOKEN = "auth_token";
+    private static final String PREFS_KEY_BACKEND_URL = "backend_url";
+    private static final String PREFS_KEY_TRANSPORT_FAILURES = "log_transport_failures";
+
+    // ANDROID_ID: identifica o tablet no log e separa a cota do rate limit
+    // do backend por aparelho (sem ele, a loja inteira dividiria uma só).
+    private static volatile String sTerminalId = null;
+
+    // Uma subida de processo: separa "um totem reiniciou 12 vezes" de "12
+    // totens reiniciaram". static final inicializa uma vez, antes de qualquer
+    // método, sem corrida e sem Context.
+    private static final String BOOT_ID = UUID.randomUUID().toString();
+
+    LoggingModule(ReactApplicationContext context) {
+        super(context);
+    }
+
+    @Override
+    @NonNull
+    public String getName() {
+        return "LoggingModule";
+    }
+
+    /** BOOT_ID pro JS: o HELLO repassa ao webapp, que manda o MESMO bootId
+     *  nos eventos dele — sem isto os dois lados de uma subida não se
+     *  casavam no /logs/totem. */
+    @Override
+    public Map<String, Object> getConstants() {
+        Map<String, Object> constants = new HashMap<>();
+        constants.put("BOOT_ID", BOOT_ID);
+        return constants;
+    }
+
+    /** Único caminho de escrita do token fora da bridge (boot: crash
+     *  report pendente do NativeCrashHandler). */
+    static void setStaticAuthToken(String token) {
+        sAuthToken = token;
+    }
+
+    /** Resultado da entrega de um log (2xx do backend) — o crash report
+     *  usa isto pra só apagar o pendente depois de o backend aceitar. */
+    interface DeliveryCallback {
+        void onResult(boolean delivered);
+    }
+
+    @ReactMethod
+    public void setAuthToken(String token) {
+        sAuthToken = token;
+        try {
+            SharedPreferences prefs =
+                getReactApplicationContext()
+                    .getSharedPreferences(
+                        PREFS_NAME,
+                        Context.MODE_PRIVATE
+                    );
+            prefs.edit()
+                .putString(PREFS_KEY_AUTH_TOKEN, token)
+                .apply();
+        } catch (Exception e) {
+            Log.e(
+                LOG_TAG,
+                "Failed to persist auth token",
+                e
+            );
+        }
+    }
+
+    public static String getAuthTokenFromPrefs(
+        Context context
+    ) {
+        try {
+            SharedPreferences prefs =
+                context.getSharedPreferences(
+                    PREFS_NAME,
+                    Context.MODE_PRIVATE
+                );
+            return prefs.getString(
+                PREFS_KEY_AUTH_TOKEN, null
+            );
+        } catch (Exception e) {
+            Log.e(
+                LOG_TAG,
+                "Failed to read auth token",
+                e
+            );
+            return null;
+        }
+    }
+
+    /** Semeia os statics no boot, antes do primeiro emissor do processo. */
+    static void seedStatics(Context context) {
+        try {
+            SharedPreferences prefs =
+                context.getSharedPreferences(
+                    PREFS_NAME,
+                    Context.MODE_PRIVATE
+                );
+            sTerminalId = deviceTerminalId(context);
+            sPrefs = prefs;
+            sTransportFailures =
+                prefs.getInt(PREFS_KEY_TRANSPORT_FAILURES, 0);
+        } catch (Exception e) {
+            Log.e(LOG_TAG, "Failed to seed log statics", e);
+        }
+    }
+
+    static String deviceTerminalId(Context context) {
+        try {
+            String id = Settings.Secure.getString(
+                context.getContentResolver(), Settings.Secure.ANDROID_ID);
+            return id == null || id.isEmpty() ? null : "android-" + id;
+        } catch (Exception e) {
+            Log.e(LOG_TAG, "Failed to read ANDROID_ID", e);
+            return null;
+        }
+    }
+
+    /**
+     * Falhas de ENTREGA do próprio log, acumuladas. Relatar isto pelo canal
+     * que está quebrado não funcionaria — então o contador vai de carona no
+     * próximo evento que der certo, e a tela oculta o lê direto.
+     *
+     * Monotônico e persistido: o processo morre sem aviso (LibStuckRestart),
+     * e um contador que zera no restart esconderia exatamente o caso em que
+     * o canal falha em laço.
+     */
+    private static volatile SharedPreferences sPrefs = null;
+    private static volatile int sTransportFailures = 0;
+
+    private static synchronized void contarFalhaDeTransporte() {
+        sTransportFailures += 1;
+        try {
+            if (sPrefs != null) {
+                sPrefs.edit()
+                    .putInt(PREFS_KEY_TRANSPORT_FAILURES, sTransportFailures)
+                    .commit();
+            }
+        } catch (Throwable t) {
+            // Contar falha nunca pode virar falha.
+        }
+    }
+
+    /** Lido pelo painel Info da tela oculta. */
+    @ReactMethod
+    public void getLogTransportFailures(Promise promise) {
+        promise.resolve(sTransportFailures);
+    }
+
+    /** Rota do tablet: mesmo corpo da /waiter/totem/android/log, com o
+     *  token do restaurante que o front usa. */
+    private static final String LOG_PATH = "/restaurants/tablet/android/log";
+
+    static String backendUrl() {
+        String custom = sBackendUrl;
+        if (custom == null) {
+            return BASE_URL;
+        }
+        String trimmed = custom.trim();
+        while (trimmed.endsWith("/")) {
+            trimmed = trimmed.substring(0, trimmed.length() - 1);
+        }
+        return trimmed.isEmpty() ? BASE_URL : trimmed;
+    }
+
+    @ReactMethod
+    public void setBackendUrl(String backendUrl) {
+        sBackendUrl = backendUrl;
+        try {
+            getReactApplicationContext()
+                .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                .edit()
+                .putString(PREFS_KEY_BACKEND_URL, backendUrl)
+                .apply();
+        } catch (Exception e) {
+            Log.e(LOG_TAG, "Failed to persist backend url", e);
+        }
+    }
+
+    static void seedBackendUrlFromPrefs(Context context) {
+        try {
+            sBackendUrl = context
+                .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                .getString(PREFS_KEY_BACKEND_URL, null);
+        } catch (Exception e) {
+            Log.e(LOG_TAG, "Failed to read backend url", e);
+        }
+    }
+
+    /**
+     * Transporte ÚNICO do log remoto (POST no worker serial) — antes o
+     * bloco de HTTP era clonado em sendLogStatic e logPaymentResult e já
+     * tinha divergido. O payload NÃO vai pro logcat: em fluxo de pagamento
+     * carrega dados de transação (adb no totem leria).
+     */
+    private static void postLog(JSONObject payload, String authToken) {
+        postLog(payload, authToken, null);
+    }
+
+    private static void postLog(
+        JSONObject payload,
+        String authToken,
+        DeliveryCallback callback
+    ) {
+        final Runnable task = () -> {
+            boolean delivered = false;
+            HttpURLConnection conn = null;
+            try {
+                URL url = new URL(backendUrl() + LOG_PATH);
+                conn = (HttpURLConnection) url.openConnection();
+                conn.setRequestMethod("POST");
+                conn.setConnectTimeout(5000);
+                conn.setReadTimeout(5000);
+                conn.setRequestProperty(
+                    "Content-Type", "application/json"
+                );
+                conn.setRequestProperty(
+                    "Authorization",
+                    "Bearer " + authToken
+                );
+                conn.setDoOutput(true);
+                byte[] body = payload.toString()
+                    .getBytes("UTF-8");
+                conn.getOutputStream().write(body);
+                int responseCode = conn.getResponseCode();
+                delivered = responseCode >= 200 && responseCode < 300;
+                Log.d(LOG_TAG, "postLog response code: " + responseCode);
+            } catch (Exception e) {
+                Log.e(LOG_TAG, "postLog failed", e);
+                contarFalhaDeTransporte();
+            } finally {
+                if (conn != null) {
+                    conn.disconnect();
+                }
+            }
+            if (callback != null) {
+                try {
+                    callback.onResult(delivered);
+                } catch (Exception e) {
+                    Log.e(LOG_TAG, "delivery callback failed", e);
+                    contarFalhaDeTransporte();
+                }
+            }
+        };
+        try {
+            LOG_EXECUTOR.execute(task);
+        } catch (RejectedExecutionException e) {
+            // Executor estático nunca é desligado; guarda por segurança.
+            Log.e(LOG_TAG, "postLog rejeitado pelo executor", e);
+            contarFalhaDeTransporte();
+            if (callback != null) {
+                callback.onResult(false);
+            }
+        }
+    }
+
+    /**
+     * Manda um log pro backend. O caller monta a string JSON de
+     * bundleData; aqui só entram os campos de enriquecimento
+     * (appVersion/integrationName) e o POST.
+     */
+    public static void sendLogStatic(
+        String logType,
+        String bundleData,
+        String errorMessage
+    ) {
+        sendLogStatic(logType, bundleData, errorMessage, null);
+    }
+
+    public static void sendLogStatic(
+        String logType,
+        String bundleData,
+        String errorMessage,
+        DeliveryCallback callback
+    ) {
+        Log.d(LOG_TAG, "sendLogStatic called - logType: " + logType);
+        if (sAuthToken == null) {
+            Log.w(
+                LOG_TAG,
+                "Auth token not set, skipping log"
+            );
+            if (callback != null) {
+                callback.onResult(false);
+            }
+            return;
+        }
+        try {
+            JSONObject payload = new JSONObject();
+            payload.put("logType", logType);
+            payload.put(
+                "bundleData",
+                new JSONObject(bundleData)
+            );
+            payload.put("errorMessage", errorMessage);
+            payload.put("appVersion", APP_VERSION);
+            payload.put(
+                "integrationName", INTEGRATION_NAME
+            );
+            // Aditivos: servidor antigo ignora o que não conhece.
+            payload.put("terminalId", sTerminalId);
+            payload.put("bootId", BOOT_ID);
+            payload.put("logTransportFailures", sTransportFailures);
+            postLog(payload, sAuthToken, callback);
+        } catch (Exception e) {
+            Log.e(LOG_TAG, "sendLogStatic failed", e);
+            contarFalhaDeTransporte();
+            if (callback != null) {
+                callback.onResult(false);
+            }
+        }
+    }
+
+    @ReactMethod
+    public void sendLog(
+        String logType,
+        String bundleData,
+        String errorMessage,
+        ReadableMap options
+    ) {
+        sendLogStatic(logType, bundleData, errorMessage);
+    }
+
+    /** Variante com ack de entrega: resolve true SÓ com 2xx do backend —
+     *  o crash report JS retém o pendente até a entrega confirmar. */
+    @ReactMethod
+    public void sendLogAck(
+        String logType,
+        String bundleData,
+        String errorMessage,
+        Promise promise
+    ) {
+        sendLogStatic(logType, bundleData, errorMessage, promise::resolve);
+    }
+}

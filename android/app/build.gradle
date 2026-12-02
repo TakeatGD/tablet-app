@@ -1,0 +1,217 @@
+apply plugin: "com.android.application"
+apply plugin: "com.facebook.react"
+
+import com.android.build.OutputFile
+
+/**
+ * This is the configuration block to customize your React Native Android app.
+ * By default you don't need to apply any configuration, just uncomment the lines you need.
+ */
+react {
+}
+
+/**
+ * The preferred build flavor of JavaScriptCore (JSC)
+ *
+ * For example, to use the international variant, you can use:
+ * `def jscFlavor = 'org.webkit:android-jsc-intl:+'`
+ *
+ * The international variant includes ICU i18n library and necessary data
+ * allowing to use e.g. `Date.toLocaleString` and `String.localeCompare` that
+ * give correct results when using with locales other than en-US. Note that
+ * this variant is about 6MiB larger per architecture than default.
+ */
+def jscFlavor = 'org.webkit:android-jsc:+'
+
+/**
+ * Private function to get the list of Native Architectures you want to build.
+ * This reads the value from reactNativeArchitectures in your gradle.properties
+ * file and works together with the --active-arch-only flag of react-native run-android.
+ */
+def reactNativeArchitectures() {
+    def value = project.getProperties().get("reactNativeArchitectures")
+    return value ? value.split(",") : ["armeabi-v7a", "x86", "x86_64", "arm64-v8a"]
+}
+
+android {
+    ndkVersion rootProject.ext.ndkVersion
+
+    compileSdkVersion rootProject.ext.compileSdkVersion
+
+    namespace "com.takeat"
+
+    // Override global da URL do WebView: ./gradlew ... -PtotemUrl=http://localhost:5173
+    // ou env TOTEM_URL. Sem override, cada flavor usa seu default (dev = Vite
+    // local por adb reverse, prod = deploy Amplify da main do repo tablet). Em
+    // runtime a tela oculta ainda pode trocar por local/custom (urlPreset).
+    def totemUrlOverride = project.hasProperty('totemUrl')
+            ? project.property('totemUrl')
+            : System.getenv('TOTEM_URL')
+    def totemUrlFor = { flavorDefault ->
+        "\"${totemUrlOverride ?: flavorDefault}\""
+    }
+
+    // versionCode/Name: da tag no CI (-PversionCode/-PversionName), senão default.
+    def resolvedVersionCode = project.hasProperty('versionCode')
+            ? project.property('versionCode').toInteger()
+            : 1
+    def resolvedVersionName = project.hasProperty('versionName')
+            ? project.property('versionName')
+            : '0.1.0'
+
+    defaultConfig {
+        applicationId "com.takeat.tablet"
+        minSdkVersion rootProject.ext.minSdkVersion
+        targetSdkVersion rootProject.ext.targetSdkVersion
+        versionCode resolvedVersionCode
+        versionName resolvedVersionName
+    }
+
+    flavorDimensions "env"
+    productFlavors {
+        dev {
+            dimension "env"
+            applicationIdSuffix ".dev"
+            versionNameSuffix "-dev"
+            resValue "string", "app_name", "Tablet Takeat DEV"
+            buildConfigField "String", "TOTEM_URL",
+                    totemUrlFor('http://localhost:5173')
+        }
+        prod {
+            dimension "env"
+            resValue "string", "app_name", "Takeat Tablet"
+            buildConfigField "String", "TOTEM_URL",
+                    totemUrlFor('https://main.dhs1151rg8mt8.amplifyapp.com')
+        }
+    }
+
+    // ABIs do release: ARM por padrão (toda a frota de tablets). Para validar o release no AVD
+    // x86, buildar com -PreleaseAbis=armeabi-v7a,arm64-v8a,x86.
+    def releaseAbis = (project.hasProperty('releaseAbis')
+            ? project.property('releaseAbis')
+            : 'armeabi-v7a,arm64-v8a').split(',')
+
+    splits {
+        abi {
+            reset()
+            // Release: um APK por ABI + universal (o universal vai pro DMP; os
+            // splits economizam em updates futuros).
+            enable true
+            universalApk true
+            include(*releaseAbis)
+        }
+    }
+
+    // Assinatura de release lida de keystore.properties (NÃO commitado) ou de
+    // env vars no CI; sem isso, cai no debug.keystore (dev). Ver docs/release.md.
+    def keystorePropsFile = rootProject.file("keystore.properties")
+    def hasReleaseKeystore = keystorePropsFile.exists() ||
+            System.getenv("TABLET_KEYSTORE_PASSWORD") != null
+    def keystoreProps = new Properties()
+    if (keystorePropsFile.exists()) {
+        keystoreProps.load(new FileInputStream(keystorePropsFile))
+    }
+
+    signingConfigs {
+        debug {
+            storeFile file('debug.keystore')
+            storePassword 'android'
+            keyAlias 'androiddebugkey'
+            keyPassword 'android'
+        }
+        release {
+            if (hasReleaseKeystore) {
+                def storePath = keystoreProps.getProperty("storeFile") ?:
+                        System.getenv("TABLET_KEYSTORE_PATH") ?: "tablet.keystore"
+                storeFile file(storePath)
+                storePassword keystoreProps.getProperty("storePassword") ?:
+                        System.getenv("TABLET_KEYSTORE_PASSWORD")
+                keyAlias keystoreProps.getProperty("keyAlias") ?:
+                        System.getenv("TABLET_KEY_ALIAS")
+                keyPassword keystoreProps.getProperty("keyPassword") ?:
+                        System.getenv("TABLET_KEY_PASSWORD")
+            }
+        }
+    }
+    buildTypes {
+        debug {
+            signingConfig signingConfigs.debug
+        }
+        release {
+            // Keystore próprio do tablet quando existir (CI/keystore.properties);
+            // senão debug.keystore para não travar builds locais.
+            // Quem distribui passa `-PrequireReleaseKeystore`: aí a ausência é
+            // ERRO, não fallback. Um APK de loja assinado com o debug.keystore
+            // — que está NESTE repo, senha 'android' — não pode sair calado: o
+            // device que receber esse APK recusa update com a chave real
+            // (INSTALL_FAILED_UPDATE_INCOMPATIBLE) e só reinstalando, o que
+            // apaga o AsyncStorage e leva o provisionamento junto.
+            if (!hasReleaseKeystore && project.hasProperty('requireReleaseKeystore')) {
+                throw new GradleException(
+                        'release exige keystore proprio: defina keystore.properties ou ' +
+                        'TABLET_KEYSTORE_PASSWORD/TABLET_KEY_ALIAS/TABLET_KEY_PASSWORD ' +
+                        '(docs/release.md)')
+            }
+            signingConfig hasReleaseKeystore
+                    ? signingConfigs.release
+                    : signingConfigs.debug
+            // O `splits.abi.include` não filtra o universal: sem isto ele leva as
+            // 4 ABIs. Fica no buildType, não no flavor, para o `prodDebug` ainda
+            // rodar no AVD x86_64. Para validar o release no AVD:
+            // -PreleaseAbis=armeabi-v7a,arm64-v8a,x86_64.
+            ndk {
+                abiFilters.clear()
+                abiFilters.addAll(releaseAbis as List)
+            }
+            minifyEnabled true
+            shrinkResources true
+            proguardFiles getDefaultProguardFile("proguard-android.txt"), "proguard-rules.pro"
+        }
+    }
+
+    applicationVariants.all { variant ->
+        variant.outputs.each { output ->
+            // versionCode único por artefato — o universal INCLUÍDO, e ACIMA de
+            // todos os splits. Até 28/08 só os splits recebiam override e o
+            // universal herdava o base: no mesmo build saía universal=42 contra
+            // arm64=42003. Um device que recebesse um split por sideload passava
+            // a recusar QUALQUER universal com INSTALL_FAILED_VERSION_DOWNGRADE,
+            // por milhares de releases — e em kiosk isso é visita presencial.
+            // Ver plan-g1 §12 (T-18).
+            // ⚠️ A ordem é de mão única por decisão: o universal é o artefato de
+            // distribuição (docs/release.md), então ele sobe por cima de
+            // qualquer split. Voltar um device do universal para um split exige
+            // desinstalar.
+            def abiCodes = ["armeabi-v7a": 1, "x86": 2, "arm64-v8a": 3, "x86_64": 4]
+            def abi = output.getFilter(OutputFile.ABI)
+            def abiCode = abi != null ? abiCodes.get(abi) : 999
+            if (abiCode == null) {
+                throw new GradleException(
+                        "ABI sem versionCode mapeado: ${abi} — acrescente em abiCodes")
+            }
+            output.versionCodeOverride = defaultConfig.versionCode * 1000 + abiCode
+        }
+    }
+}
+
+dependencies {
+    // The version of react-native is set by the React Native Gradle Plugin
+    implementation("com.facebook.react:react-android")
+
+    implementation("androidx.swiperefreshlayout:swiperefreshlayout:1.0.0")
+
+    if (hermesEnabled.toBoolean()) {
+        implementation("com.facebook.react:hermes-android")
+    } else {
+        implementation jscFlavor
+    }
+
+    // Test dependencies
+    testImplementation("junit:junit:4.13.2")
+    testImplementation("org.robolectric:robolectric:4.11.1")
+    testImplementation("org.mockito:mockito-core:5.2.0")
+    testImplementation("org.mockito:mockito-inline:5.2.0")
+    testImplementation("net.jqwik:jqwik:1.7.4")
+}
+
+apply from: file("../../node_modules/@react-native-community/cli-platform-android/native_modules.gradle"); applyNativeModulesAppBuildGradle(project)

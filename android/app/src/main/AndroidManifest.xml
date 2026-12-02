@@ -1,0 +1,114 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+          xmlns:tools="http://schemas.android.com/tools">
+
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
+    <!-- policy_control (esconder nav bar sob diálogo de sistema — 0806-02/B8):
+         protectionLevel development → NÃO é concedida em runtime; só via
+         `adb shell pm grant <pkg> android.permission.WRITE_SECURE_SETTINGS` no
+         provisionamento. Declarar é pré-requisito do grant. tools:ignore cala
+         o lint ProtectedPermissions (esperado). ImmersivePolicy.enforce cai no
+         catch se o grant não existir — não quebra nada. -->
+    <uses-permission android:name="android.permission.WRITE_SECURE_SETTINGS"
+        tools:ignore="ProtectedPermissions" />
+    <!-- POST_NOTIFICATIONS nunca é pedida em runtime: em Android 13+
+         (AVD-36) a notificação do KeepAliveService fica oculta, mas o
+         serviço roda. -->
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <!-- Atualização do APK (AppUpdateModule). Com Device
+         Owner a sessão do PackageInstaller instala sem perguntar; sem DO o
+         Android pede confirmação e, da API 26 em diante, o "instalar apps
+         desta fonte" para o app. -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+    <!-- Atualização automática sem confirmação (Android 12+,
+         setRequireUserAction USER_ACTION_NOT_REQUIRED). Normal, concedida
+         na instalação; só vale se estiver na versão que instala. -->
+    <uses-permission android:name="android.permission.UPDATE_PACKAGES_WITHOUT_USER_ACTION" />
+    <!-- "Desinstalar App" da tela oculta (KioskModule.uninstallApp): do
+         Android 9 em diante, sem ela o desinstalador do sistema fecha na
+         hora ao receber o ACTION_DELETE. Normal, concedida na instalação. -->
+    <uses-permission android:name="android.permission.REQUEST_DELETE_PACKAGES" />
+    <!-- "Sobrepor a outros apps": do Android 10 em diante é a isenção que
+         deixa o watchdog e o boot trazerem a tela de
+         volta num aparelho SEM Device Owner (RelaunchPermission). Não é
+         concedida em runtime: o operador liga pela tela oculta → Kiosk. -->
+    <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
+    <!-- Login do tablet por QR code: o front lê a câmera pelo getUserMedia
+         do WebView, que só funciona com a permissão concedida ao app. -->
+    <uses-permission android:name="android.permission.CAMERA" />
+
+    <!-- App antigo do tablet (com.tablettakeat): a tela oculta avisa enquanto
+         ele continuar instalado e oferece a desinstalação. -->
+    <queries>
+        <package android:name="com.tablettakeat" />
+    </queries>
+
+    <application
+      android:name=".MainApplication"
+      android:label="@string/app_name"
+      android:icon="@mipmap/ic_launcher"
+      android:roundIcon="@mipmap/ic_launcher_round"
+      android:allowBackup="false"
+      android:theme="@style/AppTheme">
+      <activity
+        android:name=".MainActivity"
+        android:label="@string/app_name"
+        android:configChanges="keyboard|keyboardHidden|orientation|screenLayout|screenSize|smallestScreenSize|uiMode"
+        android:screenOrientation="sensorLandscape"
+        android:launchMode="singleTask"
+        android:windowSoftInputMode="adjustResize"
+        android:exported="true">
+        <intent-filter>
+            <action android:name="android.intent.action.MAIN" />
+            <category android:name="android.intent.category.LAUNCHER" />
+        </intent-filter>
+      </activity>
+
+      <!-- targetSdk 34: serviço em primeiro plano sem tipo vira
+           MissingForegroundServiceTypeException no Android 14+. O watchdog
+           não cabe em nenhum tipo do sistema; specialUse com o subtipo
+           declarado é o caminho para app fora da loja. -->
+      <service
+        android:name=".KeepAliveService"
+        android:foregroundServiceType="specialUse"
+        android:exported="false">
+        <property
+          android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+          android:value="kiosk_watchdog" />
+      </service>
+
+      <receiver
+        android:name=".BootReceiver"
+        android:enabled="true"
+        android:exported="true">
+        <intent-filter>
+            <action android:name="android.intent.action.BOOT_COMPLETED" />
+            <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+        </intent-filter>
+      </receiver>
+
+      <receiver
+        android:name=".AppUpdateStatusReceiver"
+        android:exported="false" />
+
+      <receiver
+        android:name=".UpdateWindowAlarm"
+        android:exported="false" />
+
+      <receiver
+        android:name=".TotemAdminReceiver"
+        android:permission="android.permission.BIND_DEVICE_ADMIN"
+        android:exported="true">
+        <meta-data
+          android:name="android.app.device_admin"
+          android:resource="@xml/device_admin" />
+        <intent-filter>
+            <action android:name="android.app.action.DEVICE_ADMIN_ENABLED" />
+        </intent-filter>
+      </receiver>
+
+    </application>
+</manifest>
