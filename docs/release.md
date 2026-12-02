@@ -106,8 +106,10 @@ Opções: `--apk <path>`, `--backend <url>` ou `TABLET_BACKEND_URL` (staging),
   commit bom.
 - O tablet consulta na **janela das 04:00 às 06:00** (alarme do sistema,
   que dispara mesmo com a tela apagada; sem resposta do backend, tenta de
-  novo a cada hora dentro da janela) e no **boot que perdeu a janela**
-  (tablet desligado de madrugada), depois que o login do front carregou. Havendo versão nova: tela "Atualizando o app", download,
+  novo a cada hora dentro da janela e, se a janela fechar sem resposta, só
+  na madrugada seguinte) e no **boot que perdeu a janela** (tablet desligado
+  de madrugada, sem nenhuma tentativa), depois que o login do front
+  carregou. Havendo versão nova: tela "Atualizando o app", download,
   conferência (sha256, pacote, versionCode e certificado igual ao instalado)
   e instalação **sem confirmação** (Device Owner, ou Android 12+ com
   "instalar desta fonte" e targetSdk adequado). O app volta sozinho na

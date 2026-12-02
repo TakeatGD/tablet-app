@@ -100,7 +100,7 @@ Atualização do app; ou o user agent no RUM).
 | `UNKNOWN_SOURCES_REQUIRED` | "instalar desta fonte" desligado para o app, ou Auto Blocker ligado (Samsung) | desligar o Auto Blocker; ligar a permissão pela tela oculta → Atualização do app |
 | `USER_ACTION_REQUIRED` | o Android exigiu confirmação: aparelho com Android 11 ou anterior sem Device Owner, ou permissão faltando | instalar pela tela oculta → Atualização do app (desligue o watchdog antes, senão o app cobre a confirmação; religue depois) |
 | `SIGNATURE_MISMATCH` | APK publicado com outro certificado | escalar: a release está errada |
-| `NETWORK` / `HTTP_5xx` | rede ou backend | tenta de novo a cada hora até as 06:00, ou no próximo boot |
+| `NETWORK` / `HTTP_5xx` | rede ou backend | tenta de novo a cada hora até as 06:00; sem resposta, na madrugada seguinte (o boot não instala no meio do dia) |
 
 `USER_ACTION_REQUIRED` e `UNKNOWN_SOURCES_REQUIRED` saem **uma vez por
 versão** e sem download: o log não repete toda madrugada.

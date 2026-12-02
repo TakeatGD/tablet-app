@@ -1,8 +1,9 @@
 // ABOUTME: Update automático, sem ninguém no laço — consulta e instala na
 // janela diária das 04:00 (alarme do sistema, que dispara com a tela
-// apagada) e, no boot, só se a última janela não teve resposta do backend
-// (tablet desligado de madrugada). Um restart do watchdog no meio do dia
-// não vira instalação com cliente na mesa.
+// apagada, e re-tenta até ter resposta do backend) e, no boot, só se a
+// última janela nem chegou a ser tentada (tablet desligado de madrugada).
+// Um restart do watchdog no meio do dia não vira instalação com cliente na
+// mesa, nem quando a consulta da madrugada ficou sem resposta.
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { DeviceEventEmitter, NativeModules } from 'react-native';
 import { errMessage } from '../utils/errors';
@@ -19,6 +20,7 @@ import {
 
 const TAG = 'update';
 export const LAST_WINDOW_KEY = 'tablet.appUpdate.lastWindow';
+export const LAST_ATTEMPT_KEY = 'tablet.appUpdate.lastAttempt';
 export const SETUP_REPORTED_KEY = 'tablet.appUpdate.setupReported';
 export const DAILY_HOUR = 4;
 /** UpdateWindowAlarm.java: dispara entre 04:00 e 06:00, com a CPU presa
@@ -52,24 +54,31 @@ export const missedWindow = (lastRunIso: string | null, now: Date): boolean => {
     return lastRun < latestWindowStart(now).getTime();
 };
 
-const readLastWindow = async (): Promise<string | null> => {
+const readMark = async (key: string): Promise<string | null> => {
     try {
-        return await AsyncStorage.getItem(LAST_WINDOW_KEY);
+        return await AsyncStorage.getItem(key);
     } catch {
         return null;
     }
 };
 
-const markWindow = async (now: Date): Promise<void> => {
+const writeMark = async (key: string, now: Date): Promise<void> => {
     try {
-        await AsyncStorage.setItem(LAST_WINDOW_KEY, now.toISOString());
+        await AsyncStorage.setItem(key, now.toISOString());
     } catch (e: unknown) {
-        logWarn(TAG, `não gravou a janela do update: ${errMessage(e)}`);
+        logWarn(TAG, `não gravou ${key}: ${errMessage(e)}`);
     }
 };
 
+/** A janela mais recente ainda não teve resposta do backend (alarme). */
 export const windowPending = async (now: Date = new Date()): Promise<boolean> =>
-    missedWindow(await readLastWindow(), now);
+    missedWindow(await readMark(LAST_WINDOW_KEY), now);
+
+/** A janela mais recente nem foi tentada (boot). Tentada sem resposta fica
+ *  para os próximos disparos do alarme, não para o boot. */
+export const bootPending = async (now: Date = new Date()): Promise<boolean> =>
+    missedWindow(await readMark(LAST_ATTEMPT_KEY), now) &&
+    (await windowPending(now));
 
 /** Um `app_update_failed` por versão e motivo — sem isso o aparelho que não
  *  atualiza sozinho relataria o mesmo preparo pendente toda madrugada. */
@@ -131,8 +140,9 @@ export const runAutoUpdate = async (
     }
     running = true;
     try {
+        await writeMark(LAST_ATTEMPT_KEY, now);
         const check = await checkForUpdate();
-        await markWindow(now);
+        await writeMark(LAST_WINDOW_KEY, now);
         if (!check.available || !check.latest) {
             return 'none';
         }

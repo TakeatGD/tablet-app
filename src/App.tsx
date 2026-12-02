@@ -32,9 +32,9 @@ import { useWatchdogHeartbeat } from './hooks/useWatchdogHeartbeat';
 import { useWebViewRecovery } from './hooks/useWebViewRecovery';
 import { reportPendingUpdateOutcome } from './update/appUpdate';
 import {
+    bootPending,
     runAutoUpdate,
     subscribeUpdateWindow,
-    windowPending,
 } from './update/autoUpdate';
 import {
     parseFrontToken,
@@ -161,7 +161,7 @@ const App = () => {
                 return;
             }
             bootUpdateDoneRef.current = true;
-            void windowPending().then((run) => {
+            void bootPending().then((run) => {
                 if (run) {
                     void startAutoUpdate('boot');
                 }

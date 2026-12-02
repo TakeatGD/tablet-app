@@ -70,7 +70,7 @@ jest.mock('../update/appUpdate', () => ({
 let mockWindowRun: (() => Promise<unknown>) | null = null;
 jest.mock('../update/autoUpdate', () => ({
     runAutoUpdate: jest.fn(() => Promise.resolve('none')),
-    windowPending: jest.fn(() => Promise.resolve(true)),
+    bootPending: jest.fn(() => Promise.resolve(true)),
     subscribeUpdateWindow: jest.fn((run: () => Promise<unknown>) => {
         mockWindowRun = run;
         return { remove: jest.fn() };
@@ -86,7 +86,7 @@ import { render, screen, fireEvent, act } from '../test-utils/renderHarness';
 import React from 'react';
 import App, { UPDATING_TEXT } from '../App';
 import { makeAppConfig } from '../test-utils/makeAppConfig';
-import { runAutoUpdate, windowPending } from '../update/autoUpdate';
+import { bootPending, runAutoUpdate } from '../update/autoUpdate';
 import {
     READ_TOKEN_SCRIPT,
     rememberAuthToken,
@@ -136,7 +136,7 @@ describe('App (composition root)', () => {
             handleConfigSave: jest.fn(),
         };
         mockRecovery = healthyRecovery();
-        (windowPending as jest.Mock).mockResolvedValue(true);
+        (bootPending as jest.Mock).mockResolvedValue(true);
         (runAutoUpdate as jest.Mock).mockResolvedValue('none');
     });
 
@@ -240,7 +240,7 @@ describe('App (composition root)', () => {
     });
 
     it('janela das 04:00 já cumprida → boot não instala', async () => {
-        (windowPending as jest.Mock).mockResolvedValue(false);
+        (bootPending as jest.Mock).mockResolvedValue(false);
         render(<App />);
         await act(async () => {
             screen.getByTestId('webview').props.onMessage(tokenMessage());

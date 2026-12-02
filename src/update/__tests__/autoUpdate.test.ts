@@ -24,6 +24,8 @@ import {
     UpdateError,
 } from '../appUpdate';
 import {
+    bootPending,
+    LAST_ATTEMPT_KEY,
     LAST_WINDOW_KEY,
     latestWindowStart,
     missedWindow,
@@ -109,6 +111,40 @@ describe('windowPending', () => {
     });
 });
 
+describe('bootPending', () => {
+    it('nada tentado na janela → boot consulta', async () => {
+        await expect(bootPending(at('2026-12-01T12:30:00'))).resolves.toBe(
+            true
+        );
+    });
+
+    it('madrugada tentou sem resposta → boot do meio-dia não instala', async () => {
+        await AsyncStorage.setItem(
+            LAST_ATTEMPT_KEY,
+            at('2026-12-01T04:00:05').toISOString()
+        );
+        await expect(windowPending(at('2026-12-01T12:30:00'))).resolves.toBe(
+            true
+        );
+        await expect(bootPending(at('2026-12-01T12:30:00'))).resolves.toBe(
+            false
+        );
+        await expect(bootPending(at('2026-12-02T12:30:00'))).resolves.toBe(
+            true
+        );
+    });
+
+    it('janela respondida → boot não consulta', async () => {
+        await AsyncStorage.setItem(
+            LAST_WINDOW_KEY,
+            at('2026-12-01T04:00:05').toISOString()
+        );
+        await expect(bootPending(at('2026-12-01T12:30:00'))).resolves.toBe(
+            false
+        );
+    });
+});
+
 describe('runAutoUpdate', () => {
     const now = at('2026-12-01T04:00:00');
 
@@ -173,6 +209,9 @@ describe('runAutoUpdate', () => {
             'failed'
         );
         expect(await AsyncStorage.getItem(LAST_WINDOW_KEY)).toBeNull();
+        expect(await AsyncStorage.getItem(LAST_ATTEMPT_KEY)).toBe(
+            now.toISOString()
+        );
     });
 
     it('aparelho que não instala sozinho → não baixa, relata uma vez por versão', async () => {
@@ -262,6 +301,16 @@ describe('subscribeUpdateWindow', () => {
         await flush();
         expect(run).toHaveBeenCalledTimes(1);
         expect(release).toHaveBeenCalledTimes(1);
+        sub.remove();
+    });
+
+    it('tentada sem resposta → o disparo seguinte re-tenta', async () => {
+        await AsyncStorage.setItem(LAST_ATTEMPT_KEY, new Date().toISOString());
+        const run = jest.fn(() => Promise.resolve('failed'));
+        const sub = subscribeUpdateWindow(run);
+        DeviceEventEmitter.emit(UPDATE_WINDOW_EVENT);
+        await flush();
+        expect(run).toHaveBeenCalledTimes(1);
         sub.remove();
     });
 
