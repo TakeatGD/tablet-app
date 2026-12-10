@@ -52,12 +52,18 @@ const USER_AGENT_SUFFIX = `TakeatTablet/${APP_VERSION}`;
 
 export const UPDATING_TEXT = 'Atualizando o app. Volta em instantes.';
 
+// Espera da resposta do front antes da consulta das 04:00. Sem resposta
+// (página em branco, WebView parado), a consulta segue com o token guardado.
+export const TOKEN_REFRESH_TIMEOUT_MS = 3000;
+
 const App = () => {
     const webViewRef = useRef<WebView>(null);
     const [configVisible, setConfigVisible] = useState(false);
     const [updating, setUpdating] = useState(false);
     const canGoBackRef = useRef(false);
     const bootUpdateDoneRef = useRef(false);
+    const tokenWaitersRef = useRef<Array<() => void>>([]);
+    const lastTokenRef = useRef<string | null>(null);
 
     // Prova de vida da thread JS pro watchdog nativo (JS-wedge → restart
     // de processo). Fica no App, não atrelado ao WebView: recreate/daily
@@ -111,10 +117,40 @@ const App = () => {
         }
     }, []);
 
+    const requestFrontToken = useCallback(() => {
+        webViewRef.current?.injectJavaScript(READ_TOKEN_SCRIPT);
+    }, []);
+
+    // O token guardado pode não existir (login do front não recarrega a
+    // página) ou estar vencido (o front renova a cada 24 h): a consulta das
+    // 04:00 pede o atual ao front antes.
+    const refreshFrontToken = useCallback(
+        () =>
+            new Promise<void>((resolve) => {
+                let timer: ReturnType<typeof setTimeout> | null = null;
+                const finish = () => {
+                    if (timer !== null) {
+                        clearTimeout(timer);
+                    }
+                    tokenWaitersRef.current = tokenWaitersRef.current.filter(
+                        (waiter) => waiter !== finish
+                    );
+                    resolve();
+                };
+                timer = setTimeout(finish, TOKEN_REFRESH_TIMEOUT_MS);
+                tokenWaitersRef.current.push(finish);
+                requestFrontToken();
+            }),
+        [requestFrontToken]
+    );
+
     useEffect(() => {
-        const sub = subscribeUpdateWindow(() => startAutoUpdate('daily'));
+        const sub = subscribeUpdateWindow(async () => {
+            await refreshFrontToken();
+            await startAutoUpdate('daily');
+        });
         return () => sub.remove();
-    }, [startAutoUpdate]);
+    }, [refreshFrontToken, startAutoUpdate]);
 
     // Reload diário das 04:00 (deploys do front/limpeza de memória). Recria
     // pela KEY (recovery.retryNow) — o `reload()` imperativo sobre carga
@@ -153,11 +189,12 @@ const App = () => {
                 return;
             }
             const token = parseFrontToken(message.token);
-            if (!token) {
-                return;
+            if (token && token !== lastTokenRef.current) {
+                lastTokenRef.current = token;
+                rememberAuthToken(token);
             }
-            rememberAuthToken(token);
-            if (bootUpdateDoneRef.current) {
+            [...tokenWaitersRef.current].forEach((finish) => finish());
+            if (!token || bootUpdateDoneRef.current) {
                 return;
             }
             bootUpdateDoneRef.current = true;
@@ -173,16 +210,19 @@ const App = () => {
     const handleLoadEnd = useCallback(
         (event: Parameters<typeof recovery.handleLoadEnd>[0]) => {
             recovery.handleLoadEnd(event);
-            webViewRef.current?.injectJavaScript(READ_TOKEN_SCRIPT);
+            requestFrontToken();
         },
-        [recovery]
+        [recovery, requestFrontToken]
     );
 
+    // Troca de rota sem recarregar a página (o login do front, inclusive)
+    // também chega aqui.
     const handleNavigationStateChange = useCallback(
         (state: WebViewNavigation) => {
             canGoBackRef.current = state.canGoBack;
+            requestFrontToken();
         },
-        []
+        [requestFrontToken]
     );
 
     const handleShouldStartLoad = useCallback(

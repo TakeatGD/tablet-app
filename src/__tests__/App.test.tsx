@@ -24,6 +24,7 @@ jest.mock('react-native-webview', () => {
                     testID: 'webview',
                     onMessage: props.onMessage,
                     onLoadEnd: props.onLoadEnd,
+                    onNavigationStateChange: props.onNavigationStateChange,
                     onShouldStartLoadWithRequest:
                         props.onShouldStartLoadWithRequest,
                     applicationNameForUserAgent:
@@ -84,7 +85,7 @@ jest.mock('../utils/backend', () => ({
 
 import { render, screen, fireEvent, act } from '../test-utils/renderHarness';
 import React from 'react';
-import App, { UPDATING_TEXT } from '../App';
+import App, { TOKEN_REFRESH_TIMEOUT_MS, UPDATING_TEXT } from '../App';
 import { makeAppConfig } from '../test-utils/makeAppConfig';
 import { bootPending, runAutoUpdate } from '../update/autoUpdate';
 import {
@@ -235,8 +236,37 @@ describe('App (composition root)', () => {
             webview.props.onMessage(tokenMessage());
         });
         await flush();
-        expect(rememberAuthToken).toHaveBeenCalledTimes(2);
+        expect(rememberAuthToken).toHaveBeenCalledTimes(1);
         expect(runAutoUpdate).toHaveBeenCalledTimes(1);
+    });
+
+    it('token renovado pelo front → guarda o novo', async () => {
+        const renewed = 'eyJhbGciOiJIUzI1NiJ9.eyJpZCI6M30.b3V0cmE';
+        render(<App />);
+        const webview = screen.getByTestId('webview');
+        await act(async () => {
+            webview.props.onMessage(tokenMessage());
+        });
+        await act(async () => {
+            webview.props.onMessage(
+                tokenMessage(`${HOST}/menu`, JSON.stringify(renewed))
+            );
+        });
+        await flush();
+        expect(rememberAuthToken).toHaveBeenNthCalledWith(1, JWT);
+        expect(rememberAuthToken).toHaveBeenNthCalledWith(2, renewed);
+    });
+
+    it('troca de rota sem recarregar (login do front) → pede o token', () => {
+        render(<App />);
+        act(() => {
+            screen.getByTestId('webview').props.onNavigationStateChange({
+                url: `${HOST}/menu`,
+                canGoBack: true,
+                loading: true,
+            });
+        });
+        expect(mockInjectJavaScript).toHaveBeenCalledWith(READ_TOKEN_SCRIPT);
     });
 
     it('janela das 04:00 já cumprida → boot não instala', async () => {
@@ -308,12 +338,69 @@ describe('App (composition root)', () => {
         expect(screen.queryByText(UPDATING_TEXT)).toBeNull();
     });
 
-    it('alarme das 04:00 → update diário, mesmo sem mensagem do front', async () => {
+    it('alarme das 04:00 → pede o token ao front e só então consulta', async () => {
+        (bootPending as jest.Mock).mockResolvedValue(false);
         render(<App />);
         expect(mockWindowRun).not.toBeNull();
+        let windowDone: Promise<unknown> = Promise.resolve();
         await act(async () => {
-            await mockWindowRun?.();
+            windowDone = mockWindowRun?.() ?? Promise.resolve();
         });
+        expect(mockInjectJavaScript).toHaveBeenCalledWith(READ_TOKEN_SCRIPT);
+        expect(runAutoUpdate).not.toHaveBeenCalled();
+
+        await act(async () => {
+            screen.getByTestId('webview').props.onMessage(tokenMessage());
+            await windowDone;
+        });
+        expect(rememberAuthToken).toHaveBeenCalledWith(JWT);
+        expect(runAutoUpdate).toHaveBeenCalledWith(
+            'daily',
+            expect.any(Function)
+        );
+        expect(
+            (rememberAuthToken as jest.Mock).mock.invocationCallOrder[0]
+        ).toBeLessThan(
+            (runAutoUpdate as jest.Mock).mock.invocationCallOrder[0]
+        );
+    });
+
+    it('alarme das 04:00 sem resposta do front → consulta com o token guardado', async () => {
+        jest.useFakeTimers();
+        try {
+            render(<App />);
+            let windowDone: Promise<unknown> = Promise.resolve();
+            await act(async () => {
+                windowDone = mockWindowRun?.() ?? Promise.resolve();
+            });
+            expect(runAutoUpdate).not.toHaveBeenCalled();
+            await act(async () => {
+                jest.advanceTimersByTime(TOKEN_REFRESH_TIMEOUT_MS);
+                await windowDone;
+            });
+            expect(rememberAuthToken).not.toHaveBeenCalled();
+            expect(runAutoUpdate).toHaveBeenCalledWith(
+                'daily',
+                expect.any(Function)
+            );
+        } finally {
+            jest.useRealTimers();
+        }
+    });
+
+    it('front deslogado responde (token null) → consulta sem esperar o prazo', async () => {
+        render(<App />);
+        let windowDone: Promise<unknown> = Promise.resolve();
+        await act(async () => {
+            windowDone = mockWindowRun?.() ?? Promise.resolve();
+        });
+        await act(async () => {
+            screen
+                .getByTestId('webview')
+                .props.onMessage(tokenMessage(`${HOST}/login`, null));
+            await windowDone;
+        });
+        expect(rememberAuthToken).not.toHaveBeenCalled();
         expect(runAutoUpdate).toHaveBeenCalledWith(
             'daily',
             expect.any(Function)
