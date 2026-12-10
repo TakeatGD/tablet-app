@@ -22,6 +22,11 @@ const TAG = 'update';
 export const LAST_WINDOW_KEY = 'tablet.appUpdate.lastWindow';
 export const LAST_ATTEMPT_KEY = 'tablet.appUpdate.lastAttempt';
 export const SETUP_REPORTED_KEY = 'tablet.appUpdate.setupReported';
+export const INSTALL_BLOCKED_KEY = 'tablet.appUpdate.installBlocked';
+/** Auto Blocker da Samsung: o Android diz que o app pode instalar, e a
+ *  recusa só vem no commit, depois do download. A mesma versão volta a ser
+ *  baixada depois deste prazo (alguém pode ter desligado o bloqueio). */
+export const INSTALL_BLOCKED_RETRY_MS = 7 * 24 * 60 * 60 * 1000;
 export const DAILY_HOUR = 4;
 /** UpdateWindowAlarm.java: dispara entre 04:00 e 06:00, com a CPU presa
  *  por wake lock até o JS devolver. */
@@ -123,6 +128,39 @@ export const subscribeUpdateWindow = (
             });
     });
 
+const isInstallBlockedByDevice = (e: unknown): boolean =>
+    e instanceof UpdateError &&
+    e.code === 'STATUS_FAILURE_ABORTED' &&
+    /unknown source/i.test(e.message);
+
+const installBlockedRecently = async (
+    target: number,
+    now: Date
+): Promise<boolean> => {
+    const mark = await readMark(INSTALL_BLOCKED_KEY);
+    if (!mark) {
+        return false;
+    }
+    const sep = mark.indexOf(':');
+    const blockedAt = Date.parse(mark.slice(sep + 1));
+    return (
+        mark.slice(0, sep) === String(target) &&
+        !Number.isNaN(blockedAt) &&
+        now.getTime() - blockedAt < INSTALL_BLOCKED_RETRY_MS
+    );
+};
+
+const markInstallBlocked = async (target: number, now: Date): Promise<void> => {
+    try {
+        await AsyncStorage.setItem(
+            INSTALL_BLOCKED_KEY,
+            `${target}:${now.toISOString()}`
+        );
+    } catch (e: unknown) {
+        logWarn(TAG, `não gravou ${INSTALL_BLOCKED_KEY}: ${errMessage(e)}`);
+    }
+};
+
 let running = false;
 
 /**
@@ -139,12 +177,21 @@ export const runAutoUpdate = async (
         return 'skipped';
     }
     running = true;
+    let target: number | null = null;
     try {
         await writeMark(LAST_ATTEMPT_KEY, now);
         const check = await checkForUpdate();
         await writeMark(LAST_WINDOW_KEY, now);
         if (!check.available || !check.latest) {
             return 'none';
+        }
+        target = check.latest.versionCode;
+        if (await installBlockedRecently(target, now)) {
+            logInfo(
+                TAG,
+                `${reason}: ${target} recusada pelo aparelho há menos de 7 dias, sem baixar`
+            );
+            return 'blocked';
         }
         const state = await getInstallState();
         const blocked = state ? silentUpdateBlockCode(state) : null;
@@ -166,6 +213,9 @@ export const runAutoUpdate = async (
     } catch (e: unknown) {
         const code = e instanceof UpdateError ? e.code : 'UNEXPECTED';
         logWarn(TAG, `${reason}: update automático não instalou [${code}]`);
+        if (target !== null && isInstallBlockedByDevice(e)) {
+            await markInstallBlocked(target, now);
+        }
         return 'failed';
     } finally {
         running = false;

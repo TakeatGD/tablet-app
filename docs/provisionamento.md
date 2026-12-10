@@ -141,5 +141,10 @@ desligado até alguém religar, inclusive depois de reiniciar.
   `app_update_failed` com código `USER_ACTION_REQUIRED` aparece no log por
   versão publicada; o suporte instala pela tela oculta
   → Atualização do app, com o watchdog desligado.
-- **Auto Blocker religado** (Samsung) ou **"instalar desta fonte" desligado**:
-  a atualização automática para com `UNKNOWN_SOURCES_REQUIRED`.
+- **"instalar desta fonte" desligado:** a atualização automática para com
+  `UNKNOWN_SOURCES_REQUIRED`, sem baixar.
+- **Auto Blocker religado** (Samsung): a atualização automática baixa e o
+  Android recusa na instalação (`STATUS_FAILURE_ABORTED`, "Self update is
+  blocked by unknown source package"). O app tenta a mesma versão de novo só
+  depois de 7 dias; desligar o Auto Blocker e instalar pela tela oculta →
+  Atualização do app.

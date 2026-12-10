@@ -115,11 +115,15 @@ Opções: `--apk <path>`, `--backend <url>` ou `TABLET_BACKEND_URL` (staging),
   "instalar desta fonte" e targetSdk adequado). O app volta sozinho na
   versão nova.
 - Se o aparelho não instala sem confirmação (Android 11 ou anterior sem
-  Device Owner, "instalar desta fonte" desligado, Auto Blocker), o app nem
+  Device Owner, "instalar desta fonte" desligado), o app nem
   baixa: registra **um** `app_update_failed` por versão, com
   `USER_ACTION_REQUIRED` ou `UNKNOWN_SOURCES_REQUIRED`; a tela do sistema
   nunca é aberta sozinha. A instalação manual fica na tela oculta → Ações →
   Atualização do app.
+- Auto Blocker ligado (Samsung) não aparece antes: o app baixa e o Android
+  recusa na instalação (`STATUS_FAILURE_ABORTED`, "Self update is blocked by
+  unknown source package"). Sai um `app_update_failed` e a mesma versão só é
+  baixada de novo depois de 7 dias.
 - Desfecho no log remoto (`/restaurants/tablet/android/log`):
   `app_update_failed` (com `etapa` e `code`) e `app_update_installed`.
 
