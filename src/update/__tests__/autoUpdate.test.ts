@@ -25,6 +25,8 @@ import {
 } from '../appUpdate';
 import {
     bootPending,
+    INSTALL_BLOCKED_KEY,
+    INSTALL_BLOCKED_RETRY_MS,
     LAST_ATTEMPT_KEY,
     LAST_WINDOW_KEY,
     latestWindowStart,
@@ -267,6 +269,75 @@ describe('runAutoUpdate', () => {
             expect.any(String),
             RELEASE.versionCode
         );
+    });
+
+    describe('recusa do aparelho no commit (Auto Blocker)', () => {
+        const AUTO_BLOCKER = new UpdateError(
+            'STATUS_FAILURE_ABORTED',
+            'INSTALL_FAILED_ABORTED: Self update is blocked by unknown source package',
+            'install'
+        );
+        const later = (ms: number) => new Date(now.getTime() + ms);
+
+        beforeEach(() => {
+            (checkForUpdate as jest.Mock).mockResolvedValue(AVAILABLE);
+        });
+
+        it('mesma versão → não baixa de novo nas madrugadas seguintes', async () => {
+            (downloadAndInstall as jest.Mock).mockRejectedValueOnce(
+                AUTO_BLOCKER
+            );
+            await expect(runAutoUpdate('daily', undefined, now)).resolves.toBe(
+                'failed'
+            );
+            expect(await AsyncStorage.getItem(INSTALL_BLOCKED_KEY)).toBe(
+                `${RELEASE.versionCode}:${now.toISOString()}`
+            );
+
+            const onInstalling = jest.fn();
+            await expect(
+                runAutoUpdate('daily', onInstalling, later(24 * 3600 * 1000))
+            ).resolves.toBe('blocked');
+            expect(downloadAndInstall).toHaveBeenCalledTimes(1);
+            expect(onInstalling).not.toHaveBeenCalled();
+        });
+
+        it('passado o prazo → tenta de novo (bloqueio pode ter sido desligado)', async () => {
+            (downloadAndInstall as jest.Mock)
+                .mockRejectedValueOnce(AUTO_BLOCKER)
+                .mockResolvedValueOnce('success');
+            await runAutoUpdate('daily', undefined, now);
+            await expect(
+                runAutoUpdate(
+                    'daily',
+                    undefined,
+                    later(INSTALL_BLOCKED_RETRY_MS)
+                )
+            ).resolves.toBe('installing');
+            expect(downloadAndInstall).toHaveBeenCalledTimes(2);
+        });
+
+        it('versão nova publicada → baixa mesmo dentro do prazo', async () => {
+            (downloadAndInstall as jest.Mock)
+                .mockRejectedValueOnce(AUTO_BLOCKER)
+                .mockResolvedValueOnce('success');
+            await runAutoUpdate('daily', undefined, now);
+            (checkForUpdate as jest.Mock).mockResolvedValue({
+                ...AVAILABLE,
+                latest: { ...RELEASE, versionCode: 2002999 },
+            });
+            await expect(
+                runAutoUpdate('daily', undefined, later(3600 * 1000))
+            ).resolves.toBe('installing');
+        });
+
+        it('outra falha de instalação → segue tentando toda madrugada', async () => {
+            (downloadAndInstall as jest.Mock).mockRejectedValueOnce(
+                new UpdateError('STATUS_FAILURE_ABORTED', 'aborted', 'install')
+            );
+            await runAutoUpdate('daily', undefined, now);
+            expect(await AsyncStorage.getItem(INSTALL_BLOCKED_KEY)).toBeNull();
+        });
     });
 
     it('chamada em paralelo não roda duas vezes', async () => {

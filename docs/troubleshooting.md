@@ -97,13 +97,16 @@ Atualização do app; ou o user agent no RUM).
 |---|---|---|
 | `NO_TOKEN` | tablet sem login | fazer o login do tablet |
 | `HTTP_403` | loja sem o plano Tablet (`use_tablet`) | conferir o cadastro da loja |
-| `UNKNOWN_SOURCES_REQUIRED` | "instalar desta fonte" desligado para o app, ou Auto Blocker ligado (Samsung) | desligar o Auto Blocker; ligar a permissão pela tela oculta → Atualização do app |
+| `UNKNOWN_SOURCES_REQUIRED` | "instalar desta fonte" desligado para o app | ligar a permissão pela tela oculta → Atualização do app |
+| `STATUS_FAILURE_ABORTED` com "Self update is blocked by unknown source package" | Auto Blocker ligado (Samsung): o APK baixa e o Android recusa na instalação | desligar o Auto Blocker e instalar pela tela oculta → Atualização do app (sozinho, o app só tenta essa versão de novo depois de 7 dias) |
 | `USER_ACTION_REQUIRED` | o Android exigiu confirmação: aparelho com Android 11 ou anterior sem Device Owner, ou permissão faltando | instalar pela tela oculta → Atualização do app (desligue o watchdog antes, senão o app cobre a confirmação; religue depois) |
 | `SIGNATURE_MISMATCH` | APK publicado com outro certificado | escalar: a release está errada |
 | `NETWORK` / `HTTP_5xx` | rede ou backend | tenta de novo a cada hora até as 06:00; sem resposta, na madrugada seguinte (o boot não instala no meio do dia) |
 
 `USER_ACTION_REQUIRED` e `UNKNOWN_SOURCES_REQUIRED` saem **uma vez por
-versão** e sem download: o log não repete toda madrugada.
+versão** e sem download: o log não repete toda madrugada. A recusa do Auto
+Blocker só aparece depois do download: sai uma vez e a mesma versão só é
+baixada de novo depois de 7 dias.
 No Datadog, `terminalId` (`android-…`) separa os tablets da mesma loja.
 
 O tablet consulta entre 04:00 e 06:00 e no boot que perdeu a janela. Para não esperar:
