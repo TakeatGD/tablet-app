@@ -91,7 +91,8 @@ primeiro problema:
 3. sha256 e tamanho, resumo e confirmação (`--yes` pula).
 4. `POST /admin/tablet/releases` com JWT de funcionário dos setores tech ou
    devs (`TABLET_RELEASE_TOKEN`, ou `--email`/`TABLET_RELEASE_EMAIL` + senha
-   no terminal).
+   e o código de 6 dígitos que chega por e-mail, digitados no terminal). Sem
+   terminal interativo, só com `TABLET_RELEASE_TOKEN`.
 5. Registro em `docs/releases-publicadas.md`.
 
 Opções: `--apk <path>`, `--backend <url>` ou `TABLET_BACKEND_URL` (staging),
