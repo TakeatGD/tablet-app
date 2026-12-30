@@ -8,6 +8,7 @@ const {
     compareVersions,
     findSdkDir,
     keystoreFingerprint,
+    login,
     normalizeFingerprint,
     parseArgs,
     parseBadging,
@@ -324,5 +325,112 @@ describe('appendLeiame', () => {
         expect(text.match(/^# Releases/gm)).toHaveLength(1);
         expect(text).toContain('## a');
         expect(text).toContain('## b');
+    });
+});
+
+describe('login', () => {
+    const URL = 'https://backend.test/public/sessions/employees';
+    const CHALLENGE = {
+        code_required: true,
+        challenge: 'desafio',
+        email: 'an***@takeat.app',
+        expires_in: 600,
+    };
+    const respond = (status, body) =>
+        new Response(JSON.stringify(body), { status });
+    const signIn = (askCode) =>
+        login('https://backend.test', 'ana@takeat.app', 'senha', askCode);
+    const requests = () =>
+        global.fetch.mock.calls.map(([url, init]) => [
+            url,
+            JSON.parse(init.body),
+        ]);
+
+    beforeEach(() => {
+        jest.spyOn(global, 'fetch');
+        jest.spyOn(console, 'log').mockImplementation(() => {});
+    });
+    afterEach(() => jest.restoreAllMocks());
+
+    test('confirma o código do e-mail e devolve o token', async () => {
+        global.fetch
+            .mockResolvedValueOnce(respond(200, CHALLENGE))
+            .mockResolvedValueOnce(respond(200, { token: 'jwt' }));
+        const askCode = jest.fn().mockResolvedValue('123456');
+
+        await expect(signIn(askCode)).resolves.toBe('jwt');
+        expect(askCode).toHaveBeenCalledWith('an***@takeat.app');
+        expect(requests()).toEqual([
+            [URL, { email: 'ana@takeat.app', password: 'senha' }],
+            [`${URL}/verify-code`, { challenge: 'desafio', code: '123456' }],
+        ]);
+    });
+
+    test('código errado pergunta de novo com o mesmo desafio', async () => {
+        global.fetch
+            .mockResolvedValueOnce(respond(200, CHALLENGE))
+            .mockResolvedValueOnce(
+                respond(400, {
+                    message: 'Código incorreto',
+                    errorType: 'invalid_login_code',
+                })
+            )
+            .mockResolvedValueOnce(respond(200, { token: 'jwt' }));
+        const askCode = jest
+            .fn()
+            .mockResolvedValueOnce('000000')
+            .mockResolvedValueOnce('123456');
+
+        await expect(signIn(askCode)).resolves.toBe('jwt');
+        expect(requests()[2]).toEqual([
+            `${URL}/verify-code`,
+            { challenge: 'desafio', code: '123456' },
+        ]);
+    });
+
+    test('código expirado encerra com a mensagem do backend', async () => {
+        global.fetch
+            .mockResolvedValueOnce(respond(200, CHALLENGE))
+            .mockResolvedValueOnce(
+                respond(400, {
+                    message: 'Código expirado.',
+                    errorType: 'login_code_expired',
+                })
+            );
+        const askCode = jest.fn().mockResolvedValue('123456');
+
+        await expect(signIn(askCode)).rejects.toThrow(
+            'login falhou (400): Código expirado.'
+        );
+        expect(askCode).toHaveBeenCalledTimes(1);
+    });
+
+    test('senha errada não pede código', async () => {
+        global.fetch.mockResolvedValueOnce(
+            respond(401, { message: 'Senha incorreta' })
+        );
+        const askCode = jest.fn();
+
+        await expect(signIn(askCode)).rejects.toThrow(
+            'login falhou (401): Senha incorreta'
+        );
+        expect(askCode).not.toHaveBeenCalled();
+    });
+
+    test('backend sem o código ligado devolve o token direto', async () => {
+        global.fetch.mockResolvedValueOnce(respond(200, { token: 'jwt' }));
+
+        await expect(signIn(jest.fn())).resolves.toBe('jwt');
+    });
+
+    test('sem terminal interativo manda usar o token pronto', async () => {
+        const { isTTY } = process.stdin;
+        process.stdin.isTTY = false;
+        global.fetch.mockResolvedValueOnce(respond(200, CHALLENGE));
+        try {
+            await expect(signIn()).rejects.toThrow('TABLET_RELEASE_TOKEN');
+        } finally {
+            process.stdin.isTTY = isTTY;
+        }
     });
 });

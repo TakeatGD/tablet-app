@@ -16,8 +16,10 @@
 // · --backend <url> (default: produção; TABLET_BACKEND_URL) · --email <login do
 // painel> (TABLET_RELEASE_EMAIL; senha pedida no terminal ou
 // TABLET_RELEASE_PASSWORD) · --dry-run (confere tudo, não publica) · --yes
-// (não pede confirmação). Token pronto: TABLET_RELEASE_TOKEN (JWT de
-// funcionário tech/devs, os mesmos setores da aba Devs do internal-dashboard).
+// (não pede confirmação). O login também pede, no terminal, o código de 6
+// dígitos que chega por e-mail; sem terminal, use um token pronto:
+// TABLET_RELEASE_TOKEN (JWT de funcionário tech/devs, os mesmos setores da aba
+// Devs do internal-dashboard).
 //
 // Certificado esperado: TABLET_KEYSTORE_SHA256 (a fingerprint, como no secret
 // do GitHub) ou, sem ela, lido do android/keystore.properties + keytool. Sem
@@ -414,13 +416,34 @@ const backendMessage = (body, fallback) =>
         (v) => typeof v === 'string' && v.trim()
     ) || fallback;
 
-async function login(backend, email, password) {
-    const res = await fetch(`${backend}/public/sessions/employees`, {
+async function postSession(url, payload) {
+    const res = await fetch(url, {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ email, password }),
+        body: JSON.stringify(payload),
     });
-    const body = await readJson(res);
+    return { res, body: await readJson(res) };
+}
+
+/** Senha certa não basta: o backend manda um código por e-mail e só devolve o
+ *  token quando ele é confirmado. Código errado pergunta de novo; quem conta as
+ *  tentativas e a validade é o backend. */
+async function login(backend, email, password, askCode = askLoginCode) {
+    const url = `${backend}/public/sessions/employees`;
+    let { res, body } = await postSession(url, { email, password });
+    if (res.ok && body.code_required) {
+        const { challenge, email: sentTo } = body;
+        do {
+            const code = await askCode(sentTo);
+            ({ res, body } = await postSession(`${url}/verify-code`, {
+                challenge,
+                code,
+            }));
+            if (body.errorType === 'invalid_login_code') {
+                console.log(backendMessage(body, 'Código incorreto'));
+            }
+        } while (body.errorType === 'invalid_login_code');
+    }
     if (!res.ok || typeof body.token !== 'string') {
         die(
             `login falhou (${res.status}): ${backendMessage(body, 'sem detalhe')}`
@@ -517,6 +540,24 @@ function ask(question) {
             resolve(answer);
         });
     });
+}
+
+/** Código de 6 dígitos que o backend mandou para `sentTo` (e-mail mascarado). */
+async function askLoginCode(sentTo) {
+    if (!process.stdin.isTTY) {
+        die(
+            'o login pede um código enviado por e-mail e não há terminal ' +
+                'interativo para digitá-lo: defina TABLET_RELEASE_TOKEN'
+        );
+    }
+    for (;;) {
+        const answer = await ask(`código enviado para ${sentTo}: `);
+        const code = answer.replace(/\s/g, '');
+        if (/^\d{6}$/.test(code)) {
+            return code;
+        }
+        console.log('o código tem 6 dígitos');
+    }
 }
 
 /** Senha sem eco: stdin em raw mode, byte a byte (Enter termina, Backspace
@@ -744,6 +785,7 @@ module.exports = {
     compareVersions,
     findSdkDir,
     keystoreFingerprint,
+    login,
     normalizeFingerprint,
     parseArgs,
     parseBadging,
